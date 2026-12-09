@@ -1,5 +1,5 @@
 // LinkUp Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'linkup-v4';
+const CACHE = 'linkup-v5';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/people.js', '/push.js', '/safety.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

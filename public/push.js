@@ -91,12 +91,12 @@ function pushSettingsCard(toggle) {
   const on = pushActive();
   return h('div', { class: 'card' }, h('h4', {}, '推播通知'),
     toggle('push', '關掉網頁也收得到', why ? '目前無法使用，原因見下方' : '手機鎖定、瀏覽器關閉時，新訊息也會跳通知', async (v) => {
-      if (v) { const ok = await enablePush(); if (ok) toast('推播已開啟 🔔'); return ok; }
+      if (v) { const ok = await enablePush(); if (ok) toast('推播已開啟'); return ok; }
       await disablePush(); return true;
     }),
     toggle('pushPreview', '通知顯示訊息內容', '關閉後只顯示「你有一則新訊息」，適合重視隱私', async () => { if (pushActive()) await enablePush({ quiet: true }); return true; }),
     toggle('sound', '提示音', 'App 開著時收到新訊息播放音效'),
-    why ? h('p', { class: 'push-why' }, '⚠️ ', why) : null,
-    on ? h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn small', onclick: testPush }, '🔔 傳送測試通知')) : null,
-    !why && Notification.permission === 'denied' ? h('p', { class: 'push-why' }, '⚠️ 你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。') : null);
+    why ? h('p', { class: 'push-why' }, why) : null,
+    on ? h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn small', onclick: testPush }, '傳送測試通知')) : null,
+    !why && Notification.permission === 'denied' ? h('p', { class: 'push-why' }, '你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。') : null);
 }

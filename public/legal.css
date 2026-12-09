@@ -1,14 +1,15 @@
-:root { color-scheme: light dark; --bg: #f6f4fb; --fg: #1d1b26; --muted: #6b6880; --card: #fff; --line: #e6e2f0; --accent: #7c5cff; }
-@media (prefers-color-scheme: dark) { :root { --bg: #07080d; --fg: #ecebf3; --muted: #9a98ad; --card: #12131c; --line: #23243a; --accent: #a48bff; } }
+:root { color-scheme: light dark; --bg: #f4efe4; --fg: #1f1d1a; --muted: #7d7568; --card: #fcfaf5; --line: #e0d7c6; --accent: #c23a2b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #141311; --fg: #ebe5d8; --muted: #9b9386; --card: #1c1b18; --line: #2f2c27; --accent: #e06450; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
 main { max-width: 760px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 22px 60px; }
 .top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .top img { width: 40px; height: 40px; }
 .top a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 600; }
+h1, h2, .top b { font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif; }
 h1 { font-size: 1.7em; margin: 10px 0 2px; }
 .meta { color: var(--muted); font-size: .9em; margin-bottom: 22px; }
-section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 4px 22px 10px; margin: 14px 0; }
+section { border-top: 1px solid var(--line); padding: 6px 0 10px; margin: 0; }
 h2 { font-size: 1.1em; margin: 18px 0 6px; }
 ul { padding-left: 1.2em; }
 li { margin: 4px 0; }

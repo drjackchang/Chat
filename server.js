@@ -165,6 +165,11 @@ CREATE TABLE IF NOT EXISTS settings (
   if (!cols.has('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
   if (!cols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at INTEGER');
+  // 舊版鮮豔的圈子顏色換成新的傳統色
+  const OLD = ['#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308', '#64748b'];
+  const NEW = ['#c4661f', '#c23a2b', '#9e2a4a', '#6a4c8c', '#2b4c7e', '#2e6e80', '#2f6b4f', '#6b7a2e', '#b08a2e', '#5a5650'];
+  const st = db.prepare('UPDATE circles SET color = ? WHERE color = ?');
+  OLD.forEach((c, i) => st.run(NEW[i], c));
   // 沒有管理員時，最早註冊的帳號成為管理員
   if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     db.exec("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users)");
@@ -613,9 +618,9 @@ route('GET', '/api/search', ({ user, query }) => {
 
 // ── 人脈：圈子（人際關係／交友圈／專案）與私人聯絡人備註
 const DEFAULT_CIRCLES = [
-  ['家人', 'relation', '#f97316', '🏠'],
-  ['同事', 'relation', '#0ea5e9', '💼'],
-  ['好朋友', 'social', '#ec4899', '🍻'],
+  ['家人', 'relation', '#c23a2b', ''],
+  ['同事', 'relation', '#2b4c7e', ''],
+  ['好朋友', 'social', '#2f6b4f', ''],
 ];
 const CIRCLE_KINDS = ['relation', 'social', 'project'];
 function circleOut(c) {
@@ -683,7 +688,7 @@ route('POST', '/api/circles/:id/chat', ({ user, params }) => {
   const c = ownCircle(user.id, params.id);
   if (c.chat_id && isMember(user.id, c.chat_id)) return { chat: chatSummary(c.chat_id, user.id) };
   const t = now();
-  const name = `${c.emoji ? c.emoji + ' ' : ''}${c.name}`.slice(0, 40);
+  const name = c.name.slice(0, 40);
   const id = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('group', ?, ?, ?)`).run(name, user.id, t).lastInsertRowid);
   for (const uid of [user.id, ...circleOut(c).memberIds]) q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, uid, t);
   q('UPDATE circles SET chat_id = ? WHERE id = ?').run(id, c.id);
@@ -1022,7 +1027,7 @@ route('POST', '/api/push/test', async ({ user }) => {
   const subs = q('SELECT * FROM push_subs WHERE user_id = ?').all(user.id);
   if (!subs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
   const results = await Promise.allSettled(subs.map((s) => sendPush(s, {
-    title: `${SERVER_NAME} 推播測試 🔔`, body: '成功了！關掉網頁也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true,
+    title: `${SERVER_NAME} 推播測試`, body: '成功了！關掉網頁也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true,
   })));
   return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length };
 });

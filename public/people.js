@@ -5,11 +5,13 @@
  */
 
 const KINDS = {
-  relation: { label: '人際關係', short: '人際', icon: '🫂', desc: '家人、同事、同學、鄰居' },
-  social: { label: '交友圈', short: '交友', icon: '✨', desc: '興趣社團、運動夥伴、朋友圈' },
-  project: { label: '專案', short: '專案', icon: '🚀', desc: '工作專案、活動籌備、短期任務' },
+  relation: { label: '人際關係', short: '人際', icon: '人', desc: '家人、同事、同學、鄰居' },
+  social: { label: '交友圈', short: '交友', icon: '友', desc: '興趣社團、運動夥伴、朋友圈' },
+  project: { label: '專案', short: '專案', icon: '案', desc: '工作專案、活動籌備、短期任務' },
 };
-const CIRCLE_COLORS = ['#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308', '#64748b'];
+const CIRCLE_COLORS = ['#c23a2b', '#c4661f', '#b08a2e', '#6b7a2e', '#2f6b4f', '#2e6e80', '#2b4c7e', '#6a4c8c', '#9e2a4a', '#5a5650'];
+// 圈子以名稱第一個字當成印章
+const seal = (c) => Array.from((c?.name || '').trim())[0] || '圈';
 const CIRCLE_EMOJIS = ['🏠', '💼', '🍻', '🎓', '⛰️', '🎮', '📚', '🏃', '🎨', '🎵', '✈️', '🍜', '💡', '🚀', '🛠️', '📈', '❤️', '⚽', '🐾', '🌱', '🎬', '📷', '🧗', '🏸'];
 
 // ── 資料
@@ -56,7 +58,7 @@ function personMatch(uid, term) {
     ['認識於', c.metAt], ['備註', c.note], ['狀態', raw.statusMsg]];
   for (const [label, v] of checks) if (v && v.toLowerCase().includes(t)) return { ok: true, why: label ? `${label}：${v}` : '' };
   for (const tag of c.tags) if (tag.toLowerCase().includes(t)) return { ok: true, why: `#${tag}` };
-  for (const ci of circlesOf(uid)) if (ci.name.toLowerCase().includes(t)) return { ok: true, why: `${ci.emoji} ${ci.name}` };
+  for (const ci of circlesOf(uid)) if (ci.name.toLowerCase().includes(t)) return { ok: true, why: `圈子：${ci.name}` };
   for (const g of sharedGroups(uid)) if ((g.name || '').toLowerCase().includes(t)) return { ok: true, why: `群組：${g.name}` };
   return { ok: false };
 }
@@ -66,7 +68,7 @@ function circleChips(uid, max = 3) {
   const cs = circlesOf(uid);
   if (!cs.length) return null;
   return h('span', { class: 'cchips' },
-    cs.slice(0, max).map((c) => h('span', { class: 'cchip', style: { '--c': c.color }, title: `${KINDS[c.kind]?.label}・${c.name}` }, c.emoji || '●', h('i', {}, c.name))),
+    cs.slice(0, max).map((c) => h('span', { class: 'cchip', style: { '--c': c.color }, title: `${KINDS[c.kind]?.label}・${c.name}` }, h('i', {}, c.name))),
     cs.length > max ? h('span', { class: 'cchip more' }, '+' + (cs.length - max)) : null);
 }
 function circleDots(uid) {
@@ -84,7 +86,7 @@ function renderRailCircles() {
       title: `${c.name}（${KINDS[c.kind]?.label}・${c.memberIds.length} 人）`,
       onclick: () => setCircleFilter(S.circle === c.id ? null : c.id),
       oncontextmenu: (e) => { e.preventDefault(); circleMenu(c, e.clientX, e.clientY); },
-    }, c.emoji || Array.from(c.name)[0])),
+    }, seal(c))),
     h('button', { class: 'rail-circle add', title: '新增圈子', onclick: () => circleEditor() }, icon('plus')));
 }
 function setCircleFilter(id) {
@@ -94,7 +96,7 @@ function setCircleFilter(id) {
   else if (S.view === 'people') { drawPeopleList(); graphRefresh(); }
   else setView('chats');
   const c = id && circleById(id);
-  if (c) toast(`${c.emoji} 只顯示「${c.name}」`, 1400);
+  if (c) toast(`只顯示「${c.name}」`, 1400);
 }
 
 // ── 聊天列表的篩選籤
@@ -104,7 +106,7 @@ function renderChatFilters() {
   R.chatFilters.replaceChildren(
     chip('全部', !S.circle && S.chatFilter !== 'unread', () => { S.chatFilter = 'all'; setCircleFilter(null); }),
     chip('未讀', S.chatFilter === 'unread', () => { S.chatFilter = S.chatFilter === 'unread' ? 'all' : 'unread'; renderChatFilters(); renderChatList(); }),
-    ...S.circles.map((c) => chip(`${c.emoji} ${c.name}`, S.circle === c.id, () => setCircleFilter(S.circle === c.id ? null : c.id), c.color)));
+    ...S.circles.map((c) => chip(c.name, S.circle === c.id, () => setCircleFilter(S.circle === c.id ? null : c.id), c.color)));
 }
 function chatPassesFilter(c) {
   if (S.chatFilter === 'unread' && !c.unread) return false;
@@ -125,7 +127,7 @@ function renderPeople() {
       iconBtn('userPlus', findPeopleModal, '加好友'),
       iconBtn('plus', () => circleEditor(), '新增圈子'))),
     h('div', { class: 'side-search' }, icon('search'), search),
-    h('div', { class: 'kind-tabs' }, [['all', '全部'], ['relation', '🫂 人際'], ['social', '✨ 交友'], ['project', '🚀 專案']].map(([k, l]) =>
+    h('div', { class: 'kind-tabs' }, [['all', '全部'], ['relation', '人際'], ['social', '交友'], ['project', '專案']].map(([k, l]) =>
       h('button', { class: (S.peopleKind || 'all') === k ? 'on' : '', onclick: () => { S.peopleKind = k; renderPeople(); graphRefresh(); } }, l))),
     R.peopleList);
   drawPeopleList();
@@ -147,7 +149,7 @@ function drawPeopleList() {
     const circles = S.circles.filter((c) => (kind === 'all' || c.kind === kind) && (!S.circle || c.id === S.circle));
     if (kind === 'all' && !S.circle) {
       const stars = ids.filter((id) => contactOf(id).starred);
-      if (stars.length) out.push(h('div', { class: 'section-title' }, `⭐ 星號聯絡人・${stars.length}`), ...stars.map((id) => personRow(id)));
+      if (stars.length) out.push(h('div', { class: 'section-title' }, `星號聯絡人・${stars.length}`), ...stars.map((id) => personRow(id)));
     }
     for (const c of circles) out.push(circleSection(c));
     if (!circles.length) out.push(h('div', { class: 'empty' }, `還沒有${KINDS[kind]?.label || ''}圈子`, '\n', h('button', { class: 'btn small primary', onclick: () => circleEditor(null, kind === 'all' ? 'social' : kind) }, '＋ 建立圈子')));
@@ -169,8 +171,8 @@ function circleSection(c) {
     isCollapsed ? collapsed().delete(c.id) : collapsed().add(c.id);
     localStorage.setItem('linkup.collapsed', JSON.stringify([...collapsed()])); drawPeopleList();
   } },
-    h('span', { class: 'circle-emoji' }, c.emoji || '●'),
-    h('div', { class: 'mid' }, h('div', { class: 'name' }, c.name), h('div', { class: 'sub' }, `${KINDS[c.kind]?.icon} ${KINDS[c.kind]?.short}・${c.memberIds.length} 人`)),
+    h('span', { class: 'circle-emoji' }, seal(c)),
+    h('div', { class: 'mid' }, h('div', { class: 'name' }, c.name), h('div', { class: 'sub' }, `${KINDS[c.kind]?.label}・${c.memberIds.length} 人`)),
     h('div', { class: 'stack' }, members.slice(0, 3).map((id) => { const u = userOf(id); return avatar(u.avatar, u.displayName, u.id, 24); })),
     iconBtn('chat', (e) => { e.stopPropagation(); openCircleChat(c); }, c.chatId ? '開啟圈子群組' : '建立圈子群組'),
     iconBtn('more', (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); circleMenu(c, r.left, r.bottom + 4); }, '更多'),
@@ -229,7 +231,7 @@ function circleEditor(circle, presetKind) {
   const emojis = h('div', { class: 'emoji-row' });
   const draw = () => {
     preview.style.setProperty('--c', st.color);
-    preview.replaceChildren(h('span', {}, st.emoji), h('b', {}, nameIn.value || '新圈子'), h('small', {}, KINDS[st.kind].label));
+    preview.replaceChildren(h('span', {}, seal({ name: nameIn.value })), h('b', {}, nameIn.value || '新圈子'), h('small', {}, KINDS[st.kind].label));
     kinds.replaceChildren(...Object.entries(KINDS).map(([k, v]) => h('button', { class: 'kind-card' + (st.kind === k ? ' on' : ''), onclick: () => { st.kind = k; draw(); } },
       h('span', { class: 'ki' }, v.icon), h('b', {}, v.label), h('small', {}, v.desc))));
     colors.replaceChildren(...CIRCLE_COLORS.map((c) => h('button', { class: 'swatch' + (st.color === c ? ' on' : ''), style: { background: c }, onclick: () => { st.color = c; draw(); } })));
@@ -243,7 +245,6 @@ function circleEditor(circle, presetKind) {
     h('label', { class: 'field' }, h('span', {}, '名稱'), nameIn),
     h('div', { class: 'field' }, h('span', {}, '類型'), kinds),
     h('div', { class: 'field' }, h('span', {}, '顏色'), colors),
-    h('div', { class: 'field' }, h('span', {}, '圖示'), emojis),
     h('div', { class: 'field' }, h('span', {}, '成員（同一個人可以同時在很多圈子）'), picker.el),
   ], [
     { label: '取消' },
@@ -261,7 +262,7 @@ function circleEditor(circle, presetKind) {
       }
       replaceCircle(c);
       refreshPeopleViews();
-      toast(`${c.emoji} ${c.name} 已${circle ? '更新' : '建立'}`);
+      toast(`「${c.name}」已${circle ? '更新' : '建立'}`);
     } },
   ], null, 'wide');
   nameIn.focus();
@@ -295,7 +296,7 @@ async function contactCard(uid) {
             if (!on && !S.friends.some((x) => x.id === uid)) await loadFriends();
             drawChips(); refreshPeopleViews();
           } catch (e) { toast(e.message); }
-        } }, c.emoji, ' ', c.name, on ? ' ✓' : '');
+        } }, c.name, on ? ' ✓' : '');
       }))) : null;
     }),
     h('button', { class: 'cchip add', onclick: () => circleEditor(null, 'social') }, '＋ 新圈子'));
@@ -311,7 +312,7 @@ async function contactCard(uid) {
       h('div', { class: 'cc-sub' }, presenceText(raw))),
     h('div', { class: 'cc-sec' }, h('h4', {}, '所屬圈子', h('small', {}, '點一下加入／移出')), chips),
     groups.length ? h('div', { class: 'cc-sec' }, h('h4', {}, `共同群組・${groups.length}`), h('div', { class: 'cc-groups' },
-      groups.map((g) => h('button', { class: 'cchip', onclick: () => { closeAllModals(); openChat(g.id); } }, '💬 ', g.name)))) : null,
+      groups.map((g) => h('button', { class: 'cchip', onclick: () => { closeAllModals(); openChat(g.id); } }, g.name)))) : null,
     h('div', { class: 'cc-sec' }, h('h4', {}, '我的筆記', h('small', {}, '只有你看得到，也能用來搜尋')),
       h('div', { class: 'cc-grid' },
         h('label', { class: 'field' }, h('span', {}, '暱稱'), f.nickname),
@@ -331,7 +332,7 @@ async function contactCard(uid) {
       } }
       : null,
     { label: '儲存', onClick: () => saveContact() },
-    { label: '💬 聊天', primary: true, onClick: async () => { await saveContact(true); openDirect(uid); } },
+    { label: '聊天', primary: true, onClick: async () => { await saveContact(true); openDirect(uid); } },
   ].filter(Boolean), null, 'wide');
 
   async function saveContact(quiet) {
@@ -460,12 +461,12 @@ function buildNetwork() {
   for (const n of nodes) {
     const g = sv('g', { class: 'nd ' + n.type });
     if (n.type === 'me') {
-      g.append(sv('circle', { r: n.r + 14, fill: 'url(#megrad)', opacity: 0.35, filter: 'url(#glow)' }), sv('circle', { r: n.r + 4, fill: 'url(#megrad)' }));
+      g.append(sv('circle', { r: n.r + 11, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.2, 'stroke-dasharray': '3 4' }), sv('circle', { r: n.r + 4, fill: 'var(--accent)' }));
       g.append(nodeFace(S.me, n.r), sv('text', { class: 'lbl strong', y: n.r + 22 }, '我'));
     } else if (n.type === 'circle') {
       const c = n.circle;
-      g.append(sv('circle', { r: n.r + 10, fill: c.color, opacity: 0.18 }), sv('circle', { r: n.r, fill: c.color, class: 'hub' }),
-        sv('text', { class: 'emo', y: 1 }, c.emoji || '●'),
+      g.append(sv('circle', { r: n.r + 6, fill: 'none', stroke: c.color, 'stroke-width': 1.2, opacity: 0.6 }), sv('rect', { x: -n.r * 0.8, y: -n.r * 0.8, width: n.r * 1.6, height: n.r * 1.6, rx: 4, fill: c.color, class: 'hub' }),
+        sv('text', { class: 'emo', y: 1 }, seal(c)),
         sv('text', { class: 'lbl strong', y: n.r + 20 }, c.name),
         sv('text', { class: 'lbl tiny', y: n.r + 35 }, `${KINDS[c.kind]?.short}・${c.memberIds.length}人`));
     } else {
@@ -607,7 +608,7 @@ function buildNetwork() {
     legend.replaceChildren(...circles.map((c) => h('button', {
       class: 'fchip' + ((NET.focus ?? S.circle) === c.id ? ' on' : ''), style: { '--c': c.color },
       onclick: () => { NET.focus = (NET.focus ?? S.circle) === c.id ? null : c.id; if (S.circle && NET.focus === null) { S.circle = null; renderRailCircles(); drawPeopleList(); } highlight(); drawLegend(); },
-    }, `${c.emoji} ${c.name}`)));
+    }, c.name)));
   }
   drawLegend();
   const box = h('div', { class: 'net' },
@@ -624,7 +625,7 @@ function buildNetwork() {
       iconBtn('maximize', () => fitGraph(true), '全部顯示'),
       iconBtn('refresh', () => { NET.pos.clear(); graphRefresh(); requestAnimationFrame(() => fitGraph(false)); }, '重新排列')),
     h('div', { class: 'net-hint' }, '點人看人脈卡・點圈子聚焦・雙擊開聊・拖曳移動・滾輪縮放'),
-    !ids.length ? h('div', { class: 'net-empty' }, h('div', { class: 'big' }, '🌱'), h('b', {}, '你的人脈網絡還是一顆種子'), h('p', {}, '加好友、建立圈子，網絡就會長出來。'),
+    !ids.length ? h('div', { class: 'net-empty' }, h('div', { class: 'big' }, '人'), h('b', {}, '你的人脈網絡還是一顆種子'), h('p', {}, '加好友、建立圈子，網絡就會長出來。'),
       h('button', { class: 'btn primary', onclick: findPeopleModal }, '加好友')) : null);
 
   NET.sim = { svg, nodes, highlight, fit: null };

@@ -65,16 +65,14 @@ const EMOJIS = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 �
 const STICKERS = ['😆', '🥰', '😭', '😡', '🤔', '😴', '🥳', '😱', '🙏', '👍', '👌', '🎉', '❤️', '💯', '🔥', '🤣', '😎', '🤗', '🥺', '😤', '🐶', '🐱', '🐻', '🐼', '🐰', '🐧', '🦄', '🌈', '☕', '🍻', '🎂', '💪'];
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const THEMES = [
-  { id: 'aurora', name: '極光', a: '#7c3aed', b: '#06b6d4' },
-  { id: 'sunset', name: '晚霞', a: '#f97316', b: '#ec4899' },
-  { id: 'ocean', name: '深海', a: '#2563eb', b: '#14b8a6' },
-  { id: 'forest', name: '森林', a: '#059669', b: '#84cc16' },
-  { id: 'sakura', name: '櫻花', a: '#e11d48', b: '#f472b6' },
-  { id: 'citrus', name: '柑橘', a: '#ea580c', b: '#eab308' },
-  { id: 'grape', name: '葡萄', a: '#9333ea', b: '#f43f5e' },
-  { id: 'ink', name: '墨', a: '#334155', b: '#64748b' },
+  { id: 'shu', name: '朱', a: '#c23a2b', d: '#e06450' },
+  { id: 'ai', name: '藍', a: '#2b4c7e', d: '#7c9bd1' },
+  { id: 'matsu', name: '松', a: '#2f6b4f', d: '#6fae8c' },
+  { id: 'kaki', name: '柿', a: '#c4661f', d: '#e08a4a' },
+  { id: 'fuji', name: '藤', a: '#6a4c8c', d: '#a88bc9' },
+  { id: 'sumi', name: '墨', a: '#2a2824', d: '#d9d2c3' },
 ];
-const AV_COLORS = ['#f87171', '#fb923c', '#f59e0b', '#34d399', '#22d3ee', '#60a5fa', '#a78bfa', '#f472b6', '#2dd4bf', '#818cf8'];
+const AV_COLORS = ['#b5523b', '#a0703a', '#8a7a3a', '#4f7a5a', '#3e7480', '#4a6390', '#6e5a8a', '#97506a', '#5f6b4a', '#6b625a'];
 
 // ── 狀態
 const S = {
@@ -86,7 +84,7 @@ const S = {
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
-  settings: Object.assign({ theme: 'auto', palette: 'aurora', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
+  settings: Object.assign({ theme: 'auto', palette: 'shu', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
   menu: null,
 };
@@ -179,9 +177,8 @@ function applySettings() {
   root.dataset.theme = dark ? 'dark' : 'light';
   root.dataset.font = S.settings.font;
   const th = THEMES.find((t) => t.id === S.settings.palette) || THEMES[0];
-  root.style.setProperty('--accent', th.a);
-  root.style.setProperty('--accent2', th.b);
-  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#07080d' : '#f6f4fb');
+  root.style.setProperty('--accent', dark ? th.d : th.a);
+  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#171614' : '#f4efe4');
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 
@@ -195,7 +192,7 @@ function userOf(id) {
 // ── 聊天室資訊
 function otherMember(c) { return c.members.find((m) => m.id !== S.me.id) || (c.type === 'direct' ? { id: 0 } : c.members[0]); }
 function chatMeta(c) {
-  if (c.type === 'note') return { name: '我的筆記', sub: '只有你看得到的私人空間', av: (s) => avatar(null, '📝', 2, s) };
+  if (c.type === 'note') return { name: '我的筆記', sub: '只有你看得到的私人空間', av: (s) => avatar(null, '筆', 2, s) };
   if (c.type === 'direct') {
     const u = userOf(otherMember(c).id);
     return { name: u.displayName, sub: presenceText(u), user: u, av: (s, dot = true) => avatar(u.avatar, u.displayName, u.id, s, dot && u.online) };
@@ -322,7 +319,7 @@ function renderAuth() {
     ...regOnly,
     h('label', { class: 'field' }, h('span', {}, '密碼'), f.password),
     termsRow, err, submit);
-  root.replaceChildren(h('div', { class: 'aurora', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
+  root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
     h('div', { class: 'auth-logo' }, h('img', { src: '/icon.svg', alt: '' }), h('h1', {}, S.config.name || 'LinkUp')),
     h('p', { class: 'auth-sub' }, '你的資料，存在你自己的伺服器上。'),
     tabs, form,
@@ -355,7 +352,7 @@ function renderShell() {
   R.main = h('main', { class: 'main island' });
   R.info = h('aside', { class: 'info island hidden' });
   R.shell = h('div', { class: 'shell' }, R.rail, R.side, R.main, R.info);
-  $('#root').replaceChildren(h('div', { class: 'aurora', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), R.shell);
+  $('#root').replaceChildren(R.shell);
   renderRail();
   renderWelcome();
 }
@@ -374,18 +371,18 @@ function renderWelcome() {
   const hour = new Date().getHours();
   const greet = hour < 5 ? '夜深了' : hour < 11 ? '早安' : hour < 14 ? '午安' : hour < 18 ? '下午好' : '晚安';
   const online = peopleIds().filter((id) => userOf(id).online);
-  const tile = (emoji, title, sub, fn) => h('button', { class: 'tile', onclick: fn }, h('span', { class: 'tile-emo' }, emoji), h('b', {}, title), h('small', {}, sub));
+  const tile = (emoji, title, sub, fn) => h('button', { class: 'tile', onclick: fn }, h('span', { class: 'tile-emo' }, icon(emoji)), h('b', {}, title), h('small', {}, sub));
   R.main.replaceChildren(h('div', { class: 'welcome' }, h('div', { class: 'welcome-inner' },
     h('div', { class: 'hello' }, `${greet}，`),
     h('h1', { class: 'grad-text' }, S.me.displayName),
     h('p', { class: 'lead' }, online.length ? `${online.length} 位朋友現在在線上` : '你的對話，只存在你自己的伺服器。'),
     online.length ? h('div', { class: 'online-row' }, online.slice(0, 8).map((id) => { const u = userOf(id); return h('button', { title: u.displayName, onclick: () => openDirect(id) }, avatar(u.avatar, u.displayName, id, 46, true), h('small', {}, u.displayName)); })) : null,
     h('div', { class: 'tiles' },
-      tile('🕸️', '人脈網絡', '從圈子、專案、交友圈找人', () => { setView('people'); openNetwork(); }),
-      tile('🫧', '建立圈子', '把人分進不同的生活圈', () => circleEditor()),
-      tile('👋', '加好友', '用 ID 搜尋新朋友', findPeopleModal),
-      tile('📝', '我的筆記', '只有你看得到的空間', openNote)),
-    h('p', { class: 'tip' }, '小技巧：拖曳檔案即可傳送・Ctrl+V 貼上圖片・雙擊訊息送出 ❤️'))));
+      tile('network', '人脈網絡', '從圈子、專案、交友圈找人', () => { setView('people'); openNetwork(); }),
+      tile('group', '建立圈子', '把人分進不同的生活圈', () => circleEditor()),
+      tile('userPlus', '加好友', '用 ID 搜尋新朋友', findPeopleModal),
+      tile('edit', '我的筆記', '只有你看得到的空間', openNote)),
+    h('p', { class: 'tip' }, '小技巧：拖曳檔案即可傳送・Ctrl+V 貼上圖片・雙擊訊息按愛心'))));
 }
 function updateBadges() {
   let n = 0;
@@ -564,7 +561,7 @@ function renderSettings() {
         h('div', { class: 'field' }, h('span', {}, '主題'), seg('theme', [['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']])),
         h('div', { class: 'field' }, h('span', {}, '配色'), h('div', { class: 'palettes' }, THEMES.map((t) =>
           h('button', { class: 'palette' + (S.settings.palette === t.id ? ' on' : ''), onclick: () => { S.settings.palette = t.id; saveSettings(); renderSettings(); } },
-            h('i', { style: { background: `linear-gradient(135deg, ${t.a}, ${t.b})` } }), t.name)))),
+            h('i', { style: { background: t.a } }), t.name)))),
         h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', {}, '字體大小'), seg('font', [['s', '小'], ['m', '中'], ['l', '大']]))),
       h('div', { class: 'card' }, h('h4', {}, '聊天'),
         toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出')),
@@ -754,7 +751,7 @@ function renderMessages({ keep = 'auto' } = {}) {
   if (!list) frag.append(h('div', { class: 'loading-more' }, '載入中…'));
   else {
     if (S.hasMore.get(chat.id)) frag.append(h('div', { class: 'loading-more' }, '向上捲動載入更多'));
-    if (!list.length) frag.append(h('div', { class: 'empty' }, chat.type === 'note' ? '這是只屬於你的空間 📝\n可以存放筆記、連結、照片和檔案。' : '說聲嗨 👋 開始對話吧！'));
+    if (!list.length) frag.append(h('div', { class: 'empty' }, chat.type === 'note' ? '這是只屬於你的空間。\n可以存放筆記、連結、照片和檔案。' : '還沒有訊息，打聲招呼吧。'));
     let prev = null;
     for (const m of list) {
       if (!prev || !sameDay(prev.createdAt, m.createdAt)) frag.append(h('div', { class: 'day' }, h('span', {}, dayLabel(m.createdAt))));
@@ -792,7 +789,7 @@ function msgEl(m, prev, chat) {
   let bubble;
   if (m.removed) bubble = h('div', { class: 'bubble deleted' }, '此訊息已被管理員移除');
   else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
-  else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '🚫 已封鎖使用者的訊息（點一下顯示）');
+  else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '已封鎖使用者的訊息・點一下顯示');
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
   else if (m.type === 'image') {
     const a = m.attachment;
@@ -1372,7 +1369,7 @@ async function onEvent(ev) {
     case 'admin_reports': {
       const more = ev.open > S.adminOpen;
       S.adminOpen = ev.open;
-      if (more) toast('🚩 收到新的檢舉，請到管理後台處理');
+      if (more) toast('收到新的檢舉，請到管理後台處理');
       if (S.view === 'settings') renderSide();
       ADM.redrawTabs?.();
       break;

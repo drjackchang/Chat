@@ -4,8 +4,8 @@
 
 const fullTime = (t) => (sameDay(t, Date.now()) ? '' : listTime(t) + ' ') + hm(t);
 const REPORT_REASONS = [
-  ['騷擾或霸凌', '😠'], ['垃圾訊息或詐騙', '🎣'], ['不當或色情內容', '🔞'], ['仇恨言論', '🗯️'],
-  ['暴力或危險行為', '⚠️'], ['冒充他人', '🎭'], ['其他', '📝'],
+  ['騷擾或霸凌'], ['垃圾訊息或詐騙'], ['不當或色情內容'], ['仇恨言論'],
+  ['暴力或危險行為'], ['冒充他人'], ['其他'],
 ];
 
 // ── 封鎖
@@ -51,7 +51,7 @@ function reportModal({ messageId, userId }) {
   let reason = null;
   const reasons = h('div', { class: 'report-reasons' });
   const drawReasons = () => reasons.replaceChildren(...REPORT_REASONS.map(([r, em]) =>
-    h('button', { type: 'button', class: 'report-reason' + (reason === r ? ' on' : ''), onclick: () => { reason = r; drawReasons(); } }, h('span', {}, em), r)));
+    h('button', { type: 'button', class: 'report-reason' + (reason === r ? ' on' : ''), onclick: () => { reason = r; drawReasons(); } }, r)));
   drawReasons();
   const detail = h('textarea', { class: 'input', rows: 3, maxlength: 1000, placeholder: '補充說明（選填）' });
   const alsoBlock = h('input', { type: 'checkbox', checked: !isBlocked(userId) });
@@ -164,7 +164,7 @@ async function adminOverview(body) {
   const stat = (n, label, sub, onclick) => h(onclick ? 'button' : 'div', { class: 'stat' + (onclick ? ' click' : ''), onclick }, h('b', {}, n), h('span', {}, label), sub ? h('small', {}, sub) : null);
   body.replaceChildren(
     h('div', { class: 'stats' },
-      stat(o.openReports, '待處理檢舉', o.openReports ? '請在 24 小時內處理' : '目前沒有 🎉', () => { ADM.tab = 'reports'; ADM.redrawTabs(); drawAdminTab(body); }),
+      stat(o.openReports, '待處理檢舉', o.openReports ? '請在 24 小時內處理' : '目前沒有', () => { ADM.tab = 'reports'; ADM.redrawTabs(); drawAdminTab(body); }),
       stat(o.users, '使用者', `${o.online} 人在線上 · 7 天內活躍 ${o.active7d}`),
       stat(o.messages.toLocaleString(), '訊息', `24 小時內 ${o.messages24h}`),
       stat(o.groups, '群組'),
@@ -214,7 +214,7 @@ async function adminReports(body) {
         h('button', { class: 'btn primary', onclick: () => act(() => api('PATCH', `/api/admin/reports/${r.id}`, { status: 'resolved' }), '已標記為處理完成') }, '標記已處理'))
         : h('div', { class: 'report-actions' }, h('span', { class: 'muted' }, `${r.status === 'resolved' ? '已處理' : '已駁回'}${r.resolvedBy ? '・' + r.resolvedBy : ''}${r.resolvedAt ? '・' + listTime(r.resolvedAt) : ''}`),
           h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: () => act(() => api('PATCH', `/api/admin/reports/${r.id}`, { status: 'open' })) }, '重新開啟')));
-  }) : [h('div', { class: 'empty' }, ADM.reportStatus === 'open' ? '沒有待處理的檢舉 🎉' : '沒有紀錄')]));
+  }) : [h('div', { class: 'empty' }, ADM.reportStatus === 'open' ? '沒有待處理的檢舉' : '沒有紀錄')]));
 }
 
 async function adminUsers(body) {
