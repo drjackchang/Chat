@@ -1,0 +1,29 @@
+# Synology NAS（Container Manager）+ Cloudflare Tunnel 部署
+# 用法：在 Container Manager →「專案」→ 新增，路徑選 LinkUp 資料夾，貼上本檔內容
+# 並在同資料夾建立 .env，內容：TUNNEL_TOKEN=你在 Cloudflare 取得的 Tunnel Token
+services:
+  linkup:
+    build: .
+    container_name: linkup
+    restart: unless-stopped
+    # 只在 NAS 內網開放（給區網直連或 DSM 反向代理用）；走 Tunnel 時可以整段拿掉
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      SERVER_NAME: "LinkUp"
+      INVITE_CODE: "請改成你自己的邀請碼"
+      ALLOW_REGISTER: "true"
+      MAX_UPLOAD_MB: "50"
+
+  # Cloudflare Tunnel：不用開路由器 port、不暴露家裡 IP，自動 HTTPS
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: linkup-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - linkup

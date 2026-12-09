@@ -1,0 +1,15 @@
+services:
+  linkup:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      SERVER_NAME: "LinkUp"
+      # 設定後，註冊時必須輸入邀請碼（建議開啟，只讓你邀請的人加入）
+      INVITE_CODE: ""
+      # 全部人都註冊完後可改為 "false" 關閉註冊
+      ALLOW_REGISTER: "true"
+      MAX_UPLOAD_MB: "50"
