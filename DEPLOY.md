@@ -77,6 +77,12 @@
 
 > 如果 NAS 設了對外防火牆，要允許 NAS **連出**到 `fcm.googleapis.com`、`*.push.apple.com`、`*.push.services.mozilla.com`、`*.notify.windows.com` 的 443 port（一般家用網路預設就允許）。
 
+## 管理員與上架準備
+
+- 架好之後，**第一個註冊的帳號就是管理員**，請自己先註冊。
+- 在 compose 檔填好 `OPERATOR_NAME` 和 `CONTACT_EMAIL`，或在「設定 → 管理後台 → 設定」填寫。這兩項會顯示在 `https://你的網域/privacy.html` 和 `/terms.html`。送審 App Store 時，就把這兩個網址填進 App Store Connect 的「隱私權政策網址」和「支援網址」。
+- 管理後台可以處理檢舉、停權帳號、設定不當字詞過濾。有人檢舉時，在線上的管理員會立即收到提示。
+
 ## 4. 方案 B：DSM 反向代理（不經過 Cloudflare）
 
 1. 進入控制台 →「登入入口」→「進階」→「反向代理伺服器」，按「新增」：

@@ -270,6 +270,7 @@ function circleEditor(circle, presetKind) {
 // ── 人脈卡
 async function contactCard(uid) {
   if (uid === S.me.id) return setView('settings');
+  if (!uid) return toast('這個帳號已被刪除');
   const raw = S.users.get(uid) || { id: uid, displayName: '使用者' };
   const isFriend = S.friends.some((f) => f.id === uid);
   const ct = { ...contactOf(uid), tags: [...contactOf(uid).tags] };
@@ -317,7 +318,12 @@ async function contactCard(uid) {
         h('label', { class: 'field' }, h('span', {}, '公司／學校'), f.company),
         h('label', { class: 'field' }, h('span', {}, '在哪認識'), f.metAt),
         h('label', { class: 'field' }, h('span', {}, '標籤'), f.tags)),
-      h('label', { class: 'field' }, h('span', {}, '備註'), f.note))), [
+      h('label', { class: 'field' }, h('span', {}, '備註'), f.note)),
+    h('div', { class: 'cc-safety' },
+      isBlocked(uid)
+        ? h('button', { onclick: async () => { try { await setBlocked(uid, false); toast('已解除封鎖'); closeAllModals(); contactCard(uid); } catch (e) { toast(e.message); } } }, icon('ban'), '解除封鎖')
+        : h('button', { onclick: async () => { if ((await blockUserFlow(uid)) !== false) { closeAllModals(); contactCard(uid); } } }, icon('ban'), '封鎖'),
+      h('button', { onclick: () => reportModal({ userId: uid }) }, icon('flag'), '檢舉'))), [
     isFriend
       ? { label: '刪除好友', danger: true, onClick: async () => {
         if (!(await confirmBox(`把 ${u.displayName} 從好友中移除？`))) return false;

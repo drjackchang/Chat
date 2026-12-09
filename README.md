@@ -21,6 +21,10 @@ LinkUp 是一套可以取代 LINE 的即時通訊系統。它架在你自己的�
 | 介面 | Aurora Islands 設計：浮動玻璃面板、流動極光背景、8 組漸層配色、深色／淺色、手機底部浮動導覽列 |
 | **推播通知** | **關掉網頁、手機鎖定也收得到**（Web Push）。點通知直接開啟該聊天室，App 圖示會顯示未讀數；靜音的聊天室不推播，可切換隱私模式只顯示「你有一則新訊息」 |
 | PWA | 可以「加入主畫面」，在手機上像原生 App 一樣使用 |
+| **安全與檢舉** | 封鎖使用者、檢舉訊息或使用者（附上下文證據快照）、群組中被封鎖者的訊息會自動摺疊、不當字詞自動遮蔽 |
+| **管理後台** | 總覽統計、處理檢舉（移除訊息、停權帳號）、使用者管理（停權、指派管理員）、線上調整註冊、邀請碼、聯絡資訊和過濾字詞 |
+| **刪除帳號** | 使用者可以自行永久刪除帳號和所有資料（App Store／Google Play 的上架要求） |
+| 法律頁面 | 內建隱私權政策 `/privacy.html` 和服務條款 `/terms.html`，註冊時必須勾選同意 |
 | 掌控 | 邀請碼註冊、可關閉註冊、資料全部在 `data/` 資料夾 |
 
 ## 快速開始
@@ -54,8 +58,18 @@ docker compose up -d --build
 | `ALLOW_REGISTER` | `true` | 設為 `false` 即關閉註冊 |
 | `MAX_UPLOAD_MB` | 50 | 單一檔案上限 |
 | `SERVER_NAME` | LinkUp | 顯示的伺服器名稱 |
+| `OPERATOR_NAME` | 同 `SERVER_NAME` | 營運者名稱，會顯示在隱私權政策和服務條款 |
+| `CONTACT_EMAIL` | （空） | 聯絡信箱，會顯示在設定頁和法律頁面。**上架時必填** |
 | `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 自動產生 | 推播金鑰。沒有設定時，第一次啟動會自動產生並存成 `data/vapid.json`。**請和資料一起備份**，金鑰換掉後所有裝置都要重新開啟推播 |
+
+> `ALLOW_REGISTER`、`INVITE_CODE`、`OPERATOR_NAME`、`CONTACT_EMAIL` 也可以在 App 的「設定 → 管理後台 → 設定」直接修改。後台的設定會覆蓋環境變數。
+
+### 管理員
+
+- **第一位註冊的帳號會自動成為管理員。** 舊資料庫升級時，最早註冊的帳號會成為管理員。
+- 管理員可以在「設定 → 管理後台」處理檢舉、停權帳號，也能把其他人設為管理員。
+- 有新檢舉時，在線上的管理員會即時收到提示。上架規範要求在 **24 小時內**處理檢舉。
 
 ## 上線到網路（讓家人朋友使用）
 
@@ -73,7 +87,7 @@ docker compose up -d --build
 ## 架構
 
 - `server.js`：HTTP API、WebSocket 即時推播和 SQLite（使用 Node 內建的 `node:sqlite`），唯一依賴的套件是 `ws`。
-- `public/`：不需要建置的原生 JS 前端（PWA）。`app.js` 負責聊天，`people.js` 負責人脈、圈子和網絡圖。
+- `public/`：不需要建置的原生 JS 前端（PWA）。`app.js` 負責聊天，`people.js` 負責人脈、圈子和網絡圖，`push.js` 負責推播，`safety.js` 負責封鎖、檢舉、刪除帳號和管理後台。
 
 ## 安全說明
 
@@ -86,4 +100,4 @@ docker compose up -d --build
 - 語音／視訊通話（WebRTC）
 - 端對端加密（例如 Signal 協定）
 - 原生 App（可用 Capacitor 包裝現有的 PWA）
-- 管理後台、登入次數限制
+- 登入次數限制

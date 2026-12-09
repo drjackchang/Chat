@@ -20,6 +20,8 @@ const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== 'false';
 const INVITE_CODE = process.env.INVITE_CODE || '';
 const SERVER_NAME = process.env.SERVER_NAME || 'LinkUp';
+const OPERATOR_NAME = process.env.OPERATOR_NAME || SERVER_NAME;
+const CONTACT_EMAIL = process.env.CONTACT_EMAIL || '';
 // Web Push：建議設定成你自己的 Email 或網站網址（Apple 推播服務會檢查）
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:admin@example.com';
 // 允許的推播服務主機（防止有人把伺服器當跳板去打任意網址）
@@ -131,7 +133,56 @@ CREATE TABLE IF NOT EXISTS reactions (
   emoji TEXT NOT NULL,
   PRIMARY KEY (message_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS blocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, blocked_id)
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_id INTEGER,
+  target_user_id INTEGER,
+  message_id INTEGER,
+  chat_id INTEGER,
+  reason TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  snapshot TEXT,
+  status TEXT NOT NULL DEFAULT 'open',   -- open | resolved | dismissed
+  created_at INTEGER NOT NULL,
+  resolved_by INTEGER,
+  resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, id);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `);
+// ── 舊資料庫升級：使用者角色與停權
+{
+  const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  if (!cols.has('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  if (!cols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at INTEGER');
+  // 沒有管理員時，最早註冊的帳號成為管理員
+  if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+    db.exec("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users)");
+  }
+}
+
+// ── 可在管理後台調整的設定（覆蓋環境變數）
+const getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+function setSetting(key, value) {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, String(value));
+}
+const cfg = {
+  allowRegister: () => { const v = getSetting('allowRegister'); return v === undefined ? ALLOW_REGISTER : v === '1'; },
+  inviteCode: () => getSetting('inviteCode') ?? INVITE_CODE,
+  operatorName: () => getSetting('operatorName') ?? OPERATOR_NAME,
+  contactEmail: () => getSetting('contactEmail') ?? CONTACT_EMAIL,
+  blockedWords: () => (getSetting('blockedWords') || '').split(/[\n,，]/).map((w) => w.trim()).filter(Boolean),
+};
 
 // ── VAPID 金鑰：優先用環境變數，否則第一次啟動時自動產生並存在資料目錄
 let vapid;
@@ -176,6 +227,23 @@ function publicUser(u) {
   };
 }
 const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(Number(id));
+// 只回給本人：多帶角色
+const selfUser = (u) => u && { ...publicUser(u), role: u.role || 'user' };
+const isAdmin = (u) => u?.role === 'admin';
+function requireAdmin(u) { if (!isAdmin(u)) fail(403, '需要管理員權限'); }
+
+// ── 封鎖
+const hasBlocked = (a, b) => !!q('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?').get(a, b);
+const blockedEither = (a, b) => hasBlocked(a, b) || hasBlocked(b, a);
+
+// ── 不當字詞過濾：以全形星號遮蔽
+function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function filterText(text) {
+  const words = cfg.blockedWords();
+  if (!words.length || !text) return text;
+  const re = new RegExp(words.map(escapeRe).join('|'), 'gi');
+  return text.replace(re, (m) => '＊'.repeat([...m].length));
+}
 
 const UPLOAD_RE = /^\/uploads\/[a-f0-9]{32}(\.[a-z0-9]{1,8})?$/;
 function cleanAttachment(a) {
@@ -209,7 +277,7 @@ function formatMsg(m) {
     id: m.id, chatId: m.chat_id, senderId: m.sender_id, type: m.type,
     text: m.deleted ? '' : m.text,
     attachment: m.deleted || !m.attachment ? null : JSON.parse(m.attachment),
-    replyTo, editedAt: m.edited_at || null, deleted: !!m.deleted, createdAt: m.created_at,
+    replyTo, editedAt: m.edited_at || null, deleted: !!m.deleted, removed: m.deleted === 2, createdAt: m.created_at,
     reactions: reactions.map((r) => ({ userId: r.user_id, emoji: r.emoji })),
   };
 }
@@ -237,6 +305,7 @@ function chatSummary(chatId, userId) {
     id: c.id, type: c.type, name: c.name, avatar: c.avatar, createdBy: c.created_by, createdAt: c.created_at,
     members: members.map((m) => ({ ...publicUser(m), lastReadId: m.last_read_id })),
     pinned: !!me.pinned, muted: !!me.muted, unread,
+    peerGone: c.type === 'direct' && members.length < 2,
     lastMessage: last ? formatMsg(last) : null,
     pinnedMessage: c.pinned_message_id ? getMsg(c.pinned_message_id) : null,
   };
@@ -311,22 +380,26 @@ function authUser(req) {
   const m = /^Bearer (\w+)$/.exec(req.headers.authorization || '');
   if (!m) return null;
   const s = q('SELECT user_id FROM sessions WHERE token = ?').get(m[1]);
-  return s ? getUser(s.user_id) : null;
+  const u = s ? getUser(s.user_id) : null;
+  return u && !u.banned ? u : null;
 }
 function issueSession(uid) {
   const token = crypto.randomBytes(32).toString('hex');
   q('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, uid, now());
-  return { token, user: publicUser(getUser(uid)) };
+  return { token, user: selfUser(getUser(uid)) };
 }
 
 // ── 帳號
 route('GET', '/api/config', () => ({
-  name: SERVER_NAME, allowRegister: ALLOW_REGISTER, requireInvite: !!INVITE_CODE, maxUploadMB: MAX_UPLOAD / 1048576,
+  name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576,
+  operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(),
 }), { auth: false });
 
 route('POST', '/api/register', ({ body }) => {
-  if (!ALLOW_REGISTER) fail(403, '此伺服器已關閉註冊');
-  if (INVITE_CODE && body.inviteCode !== INVITE_CODE) fail(403, '邀請碼錯誤');
+  if (!cfg.allowRegister()) fail(403, '此伺服器已關閉註冊');
+  const invite = cfg.inviteCode();
+  if (invite && String(body.inviteCode || '').trim() !== invite) fail(403, '邀請碼錯誤');
+  if (body.acceptTerms !== true) fail(400, '請先閱讀並同意服務條款與隱私權政策');
   const username = String(body.username || '').trim();
   if (!/^[a-zA-Z0-9_.]{3,20}$/.test(username)) fail(400, 'ID 需為 3–20 個英數字、底線或點');
   const password = String(body.password || '');
@@ -335,8 +408,9 @@ route('POST', '/api/register', ({ body }) => {
   if (q('SELECT 1 FROM users WHERE username = ?').get(username)) fail(409, '此 ID 已被使用');
   const { salt, hash } = hashPw(password);
   const t = now();
-  const uid = Number(q(`INSERT INTO users (username, display_name, pw_hash, salt, created_at, last_seen)
-                        VALUES (?, ?, ?, ?, ?, ?)`).run(username, displayName, hash, salt, t, t).lastInsertRowid);
+  const role = q('SELECT 1 FROM users LIMIT 1').get() ? 'user' : 'admin'; // 第一位註冊者是管理員
+  const uid = Number(q(`INSERT INTO users (username, display_name, pw_hash, salt, created_at, last_seen, role, terms_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(username, displayName, hash, salt, t, t, role, t).lastInsertRowid);
   const noteId = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('note', '我的筆記', ?, ?)`).run(uid, t).lastInsertRowid);
   q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(noteId, uid, t);
   for (const [name, kind, color, emoji] of DEFAULT_CIRCLES) {
@@ -348,6 +422,7 @@ route('POST', '/api/register', ({ body }) => {
 route('POST', '/api/login', ({ body }) => {
   const u = q('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
   if (!u || !verifyPw(String(body.password || ''), u.salt, u.pw_hash)) fail(401, '帳號或密碼錯誤');
+  if (u.banned) fail(403, '此帳號已被停權，如有疑問請聯絡管理員');
   return issueSession(u.id);
 }, { auth: false });
 
@@ -357,7 +432,7 @@ route('POST', '/api/logout', ({ req }) => {
   return { ok: true };
 });
 
-route('GET', '/api/me', ({ user }) => ({ user: publicUser(user) }));
+route('GET', '/api/me', ({ user }) => ({ user: selfUser(user) }));
 
 route('PATCH', '/api/me', ({ user, body }) => {
   if (body.displayName !== undefined) {
@@ -377,14 +452,14 @@ route('PATCH', '/api/me', ({ user, body }) => {
     q('UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?').run(hash, salt, user.id);
   }
   broadcastUser(user.id);
-  return { user: publicUser(getUser(user.id)) };
+  return { user: selfUser(getUser(user.id)) };
 });
 
 // ── 使用者與好友
 route('GET', '/api/users/search', ({ user, query }) => {
   const s = String(query.get('q') || '').trim().replace(/[%_\\]/g, (c) => '\\' + c);
   if (!s) return { users: [] };
-  const rows = q(`SELECT * FROM users WHERE id != ? AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
+  const rows = q(`SELECT * FROM users WHERE id != ? AND banned = 0 AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
                   ORDER BY (username = ?) DESC, username LIMIT 20`).all(user.id, s + '%', '%' + s + '%', s);
   const friendSet = new Set(q('SELECT friend_id FROM friends WHERE user_id = ?').all(user.id).map((r) => r.friend_id));
   return { users: rows.map((u) => ({ ...publicUser(u), isFriend: friendSet.has(u.id) })) };
@@ -424,6 +499,7 @@ route('POST', '/api/chats', ({ user, body }) => {
       JOIN chat_members b ON b.chat_id = c.id AND b.user_id = ?
       WHERE c.type = 'direct' LIMIT 1`).get(user.id, other.id);
     if (existing) return { chat: chatSummary(existing.id, user.id) };
+    if (blockedEither(user.id, other.id)) fail(403, '無法與此使用者開始聊天');
     const id = Number(q(`INSERT INTO chats (type, created_by, created_at) VALUES ('direct', ?, ?)`).run(user.id, t).lastInsertRowid);
     q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, user.id, t);
     q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, other.id, t);
@@ -638,6 +714,247 @@ route('PUT', '/api/contacts/:id', ({ user, params, body }) => {
   return { ok: true };
 });
 
+// ── 封鎖使用者
+route('GET', '/api/blocks', ({ user }) => ({
+  blocks: q(`SELECT u.*, b.created_at AS blocked_at FROM blocks b JOIN users u ON u.id = b.blocked_id
+             WHERE b.user_id = ? ORDER BY b.created_at DESC`).all(user.id).map((u) => ({ ...publicUser(u), blockedAt: u.blocked_at })),
+}));
+route('POST', '/api/blocks', ({ user, body }) => {
+  const target = getUser(body.userId);
+  if (!target || target.id === user.id) fail(400, '無效的使用者');
+  q('INSERT OR IGNORE INTO blocks (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now());
+  q('DELETE FROM friends WHERE user_id = ? AND friend_id = ?').run(user.id, target.id);
+  return { ok: true };
+});
+route('DELETE', '/api/blocks/:id', ({ user, params }) => {
+  q('DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?').run(user.id, Number(params.id));
+  return { ok: true };
+});
+
+// ── 檢舉
+const REPORT_REASONS = ['騷擾或霸凌', '垃圾訊息或詐騙', '不當或色情內容', '仇恨言論', '暴力或危險行為', '冒充他人', '其他'];
+function notifyAdmins() {
+  const open = q("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").get().n;
+  for (const a of q("SELECT id FROM users WHERE role = 'admin'").all()) sendToUser(a.id, { type: 'admin_reports', open });
+}
+route('POST', '/api/reports', ({ user, body }) => {
+  const reason = String(body.reason || '');
+  if (!REPORT_REASONS.includes(reason)) fail(400, '請選擇檢舉原因');
+  const detail = String(body.detail || '').trim().slice(0, 1000);
+  const recent = q('SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND created_at > ?').get(user.id, now() - 86400e3).n;
+  if (recent >= 30) fail(429, '今天的檢舉次數已達上限，請稍後再試');
+  let targetId = null, messageId = null, chatId = null, snapshot = null;
+  if (body.messageId) {
+    const m = q('SELECT * FROM messages WHERE id = ?').get(Number(body.messageId));
+    if (!m || !isMember(user.id, m.chat_id) || !m.sender_id) fail(404, '找不到這則訊息');
+    if (m.sender_id === user.id) fail(400, '不能檢舉自己的訊息');
+    messageId = m.id; chatId = m.chat_id; targetId = m.sender_id;
+    // 留下證據快照：被檢舉訊息與前面幾則上下文（即使之後被收回也看得到）
+    const ctx = q('SELECT * FROM messages WHERE chat_id = ? AND id <= ? ORDER BY id DESC LIMIT 6').all(m.chat_id, m.id).reverse();
+    const chat = q('SELECT type, name FROM chats WHERE id = ?').get(m.chat_id);
+    snapshot = {
+      chat: chat.type === 'group' ? chat.name : '一對一聊天',
+      messages: ctx.map((x) => ({
+        id: x.id, senderId: x.sender_id, sender: x.sender_id ? getUser(x.sender_id)?.display_name || '已刪除' : '系統',
+        type: x.type, text: x.text, attachment: x.attachment ? JSON.parse(x.attachment) : null, at: x.created_at, target: x.id === m.id,
+      })),
+    };
+  } else {
+    const t = getUser(body.userId);
+    if (!t || t.id === user.id) fail(400, '無效的使用者');
+    targetId = t.id;
+    snapshot = { profile: { displayName: t.display_name, username: t.username, statusMsg: t.status_msg, avatar: t.avatar } };
+  }
+  q(`INSERT INTO reports (reporter_id, target_user_id, message_id, chat_id, reason, detail, snapshot, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, targetId, messageId, chatId, reason, detail, JSON.stringify(snapshot), now());
+  if (body.block && targetId) {
+    q('INSERT OR IGNORE INTO blocks (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(user.id, targetId, now());
+    q('DELETE FROM friends WHERE user_id = ? AND friend_id = ?').run(user.id, targetId);
+  }
+  notifyAdmins();
+  return { ok: true };
+});
+
+// ── 刪除檔案：只有在沒有其他地方引用時才真的刪
+function unlinkUploads(urls) {
+  for (const url of new Set(urls)) {
+    if (!url || !UPLOAD_RE.test(url)) continue;
+    const used = q(`SELECT 1 FROM messages WHERE attachment LIKE ? AND deleted = 0
+                    UNION SELECT 1 FROM users WHERE avatar = ? UNION SELECT 1 FROM chats WHERE avatar = ? LIMIT 1`).get(`%"${url}"%`, url, url);
+    if (used) continue;
+    fs.rm(path.join(UPLOAD_DIR, path.basename(url)), { force: true }, () => {});
+  }
+}
+function attachmentUrls(rows) {
+  return rows.map((r) => { try { return JSON.parse(r.attachment).url; } catch { return null; } });
+}
+function kick(uid, code, reason) {
+  for (const ws of online.get(uid) || []) ws.close(code, reason);
+}
+
+// ── 刪除帳號（App Store / Google Play 必要功能）
+route('DELETE', '/api/me', ({ user, body }) => {
+  if (!verifyPw(String(body.password || ''), user.salt, user.pw_hash)) fail(400, '密碼錯誤');
+  if (isAdmin(user) && q("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get().n === 1
+      && q('SELECT COUNT(*) AS n FROM users').get().n > 1) fail(400, '你是唯一的管理員，請先在管理後台指派另一位管理員');
+  const uid = user.id;
+  const related = relatedUsers(uid);
+  const chats = q('SELECT c.* FROM chat_members m JOIN chats c ON c.id = m.chat_id WHERE m.user_id = ?').all(uid);
+  const files = [user.avatar, ...attachmentUrls(q('SELECT attachment FROM messages WHERE sender_id = ? AND attachment IS NOT NULL').all(uid))];
+  db.exec('BEGIN');
+  try {
+    q('UPDATE chats SET pinned_message_id = NULL WHERE pinned_message_id IN (SELECT id FROM messages WHERE sender_id = ?)').run(uid);
+    q('DELETE FROM messages WHERE sender_id = ?').run(uid);
+    q('DELETE FROM reactions WHERE user_id = ?').run(uid);
+    for (const c of chats) {
+      if (c.type === 'note') q('DELETE FROM chats WHERE id = ?').run(c.id);
+    }
+    q('DELETE FROM users WHERE id = ?').run(uid); // sessions、好友、圈子、聯絡人筆記、推播、封鎖都會連帶刪除
+    for (const c of chats) {
+      if (c.type === 'note') continue;
+      if (!memberIds(c.id).length) q('DELETE FROM chats WHERE id = ?').run(c.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  kick(uid, 4001, 'deleted');
+  unlinkUploads(files);
+  for (const c of chats) {
+    if (c.type === 'note' || !q('SELECT 1 FROM chats WHERE id = ?').get(c.id)) continue;
+    if (c.type === 'group') postMessage(c.id, null, 'system', `${user.display_name} 已刪除帳號並離開群組`);
+    for (const m of memberIds(c.id)) sendToUser(m, { type: 'chat_reload', chatId: c.id });
+    pushChatToMembers(c.id);
+  }
+  for (const id of related) sendToUser(id, { type: 'user_deleted', userId: uid });
+  return { ok: true };
+});
+
+// ── 管理後台
+function adminUserOut(u) {
+  return {
+    ...publicUser(u), role: u.role, banned: !!u.banned, createdAt: u.created_at,
+    messages: q('SELECT COUNT(*) AS n FROM messages WHERE sender_id = ?').get(u.id).n,
+    reports: q('SELECT COUNT(*) AS n FROM reports WHERE target_user_id = ?').get(u.id).n,
+  };
+}
+function dirBytes(dir) {
+  let total = 0;
+  try { for (const f of fs.readdirSync(dir)) { try { total += fs.statSync(path.join(dir, f)).size; } catch { /* ignore */ } } } catch { /* ignore */ }
+  return total;
+}
+route('GET', '/api/admin/overview', ({ user }) => {
+  requireAdmin(user);
+  const n = (sql, ...a) => q(sql).get(...a).n;
+  const dbFile = path.join(DATA_DIR, 'linkup.db');
+  return {
+    users: n('SELECT COUNT(*) AS n FROM users'),
+    banned: n('SELECT COUNT(*) AS n FROM users WHERE banned = 1'),
+    online: online.size,
+    active7d: n('SELECT COUNT(*) AS n FROM users WHERE last_seen > ?', now() - 7 * 86400e3),
+    messages: n('SELECT COUNT(*) AS n FROM messages WHERE sender_id IS NOT NULL'),
+    messages24h: n('SELECT COUNT(*) AS n FROM messages WHERE sender_id IS NOT NULL AND created_at > ?', now() - 86400e3),
+    groups: n("SELECT COUNT(*) AS n FROM chats WHERE type = 'group'"),
+    openReports: n("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'"),
+    uploadBytes: dirBytes(UPLOAD_DIR),
+    dbBytes: (() => { try { return fs.statSync(dbFile).size + (fs.existsSync(dbFile + '-wal') ? fs.statSync(dbFile + '-wal').size : 0); } catch { return 0; } })(),
+  };
+});
+route('GET', '/api/admin/reports', ({ user, query }) => {
+  requireAdmin(user);
+  const status = ['open', 'resolved', 'dismissed'].includes(query.get('status')) ? query.get('status') : 'open';
+  const rows = q('SELECT * FROM reports WHERE status = ? ORDER BY id DESC LIMIT 200').all(status);
+  return {
+    reports: rows.map((r) => {
+      const msg = r.message_id ? q('SELECT id, deleted FROM messages WHERE id = ?').get(r.message_id) : null;
+      const target = r.target_user_id ? getUser(r.target_user_id) : null;
+      return {
+        id: r.id, reason: r.reason, detail: r.detail, status: r.status, createdAt: r.created_at, resolvedAt: r.resolved_at,
+        reporter: r.reporter_id ? publicUser(getUser(r.reporter_id)) : null,
+        target: target ? { ...publicUser(target), banned: !!target.banned, role: target.role } : null,
+        targetId: r.target_user_id,
+        messageId: r.message_id,
+        messageState: !r.message_id ? null : !msg ? 'gone' : msg.deleted === 2 ? 'removed' : msg.deleted ? 'unsent' : 'live',
+        snapshot: r.snapshot ? JSON.parse(r.snapshot) : null,
+        resolvedBy: r.resolved_by ? getUser(r.resolved_by)?.display_name || null : null,
+      };
+    }),
+  };
+});
+route('PATCH', '/api/admin/reports/:id', ({ user, params, body }) => {
+  requireAdmin(user);
+  const status = String(body.status || '');
+  if (!['open', 'resolved', 'dismissed'].includes(status)) fail(400, '無效的狀態');
+  const r = q('SELECT id FROM reports WHERE id = ?').get(Number(params.id));
+  if (!r) fail(404, '找不到檢舉');
+  q('UPDATE reports SET status = ?, resolved_by = ?, resolved_at = ? WHERE id = ?')
+    .run(status, status === 'open' ? null : user.id, status === 'open' ? null : now(), r.id);
+  notifyAdmins();
+  return { ok: true };
+});
+route('GET', '/api/admin/users', ({ user, query }) => {
+  requireAdmin(user);
+  const s = String(query.get('q') || '').trim().replace(/[%_\\]/g, (c) => '\\' + c);
+  const rows = s
+    ? q(`SELECT * FROM users WHERE username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' ORDER BY id LIMIT 200`).all('%' + s + '%', '%' + s + '%')
+    : q('SELECT * FROM users ORDER BY banned DESC, id DESC LIMIT 200').all();
+  return { users: rows.map(adminUserOut) };
+});
+route('PATCH', '/api/admin/users/:id', ({ user, params, body }) => {
+  requireAdmin(user);
+  const target = getUser(params.id);
+  if (!target) fail(404, '找不到使用者');
+  if (body.banned !== undefined) {
+    if (target.id === user.id) fail(400, '不能停權自己');
+    if (body.banned && target.role === 'admin') fail(400, '請先取消對方的管理員身分');
+    q('UPDATE users SET banned = ? WHERE id = ?').run(body.banned ? 1 : 0, target.id);
+    if (body.banned) {
+      q('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+      q('DELETE FROM push_subs WHERE user_id = ?').run(target.id);
+      kick(target.id, 4003, 'banned');
+    }
+  }
+  if (body.role !== undefined) {
+    const role = body.role === 'admin' ? 'admin' : 'user';
+    if (role === 'user' && target.role === 'admin' && q("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get().n <= 1) fail(400, '至少要保留一位管理員');
+    if (role === 'admin' && target.banned) fail(400, '已停權的帳號不能成為管理員');
+    q('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
+    sendToUser(target.id, { type: 'me', user: selfUser(getUser(target.id)) });
+  }
+  return { user: adminUserOut(getUser(target.id)) };
+});
+route('DELETE', '/api/admin/messages/:id', ({ user, params }) => {
+  requireAdmin(user);
+  const m = q('SELECT * FROM messages WHERE id = ?').get(Number(params.id));
+  if (!m) fail(404, '找不到訊息（可能已被刪除）');
+  const files = attachmentUrls(m.attachment ? [m] : []);
+  q("UPDATE messages SET deleted = 2, text = '', attachment = NULL WHERE id = ?").run(m.id);
+  q('DELETE FROM reactions WHERE message_id = ?').run(m.id);
+  unlinkUploads(files);
+  broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
+  const c = q('SELECT pinned_message_id FROM chats WHERE id = ?').get(m.chat_id);
+  if (c?.pinned_message_id === m.id) { q('UPDATE chats SET pinned_message_id = NULL WHERE id = ?').run(m.chat_id); pushChatToMembers(m.chat_id); }
+  return { ok: true };
+});
+route('GET', '/api/admin/settings', ({ user }) => {
+  requireAdmin(user);
+  return {
+    allowRegister: cfg.allowRegister(), inviteCode: cfg.inviteCode(), operatorName: cfg.operatorName(),
+    contactEmail: cfg.contactEmail(), blockedWords: getSetting('blockedWords') || '',
+  };
+});
+route('PATCH', '/api/admin/settings', ({ user, body }) => {
+  requireAdmin(user);
+  if (body.allowRegister !== undefined) setSetting('allowRegister', body.allowRegister ? '1' : '0');
+  if (body.inviteCode !== undefined) setSetting('inviteCode', String(body.inviteCode).trim().slice(0, 100));
+  if (body.operatorName !== undefined) setSetting('operatorName', String(body.operatorName).trim().slice(0, 100));
+  if (body.contactEmail !== undefined) {
+    const e = String(body.contactEmail).trim().slice(0, 200);
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, '聯絡信箱格式錯誤');
+    setSetting('contactEmail', e);
+  }
+  if (body.blockedWords !== undefined) setSetting('blockedWords', String(body.blockedWords).slice(0, 20000));
+  return { ok: true };
+});
+
 // ── Web Push 推播（關掉網頁也收得到）
 function pushHostAllowed(endpoint) {
   let u;
@@ -664,7 +981,8 @@ function sendPush(sub, payload) {
 function pushMessage(chatId, msg) {
   try {
     const subs = q(`SELECT s.* FROM push_subs s JOIN chat_members m ON m.user_id = s.user_id
-                    WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0`).all(chatId, msg.senderId);
+                    WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0
+                    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = m.user_id AND b.blocked_id = ?)`).all(chatId, msg.senderId, msg.senderId);
     if (!subs.length) return;
     const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
     const sender = getUser(msg.senderId);
@@ -841,6 +1159,14 @@ const wsHandlers = {
       if (!att) return;
     } else if (!text.trim()) return;
     if (type === 'sticker') text = text.slice(0, 32);
+    else text = filterText(text);
+    const chat = q('SELECT type FROM chats WHERE id = ?').get(chatId);
+    if (chat.type === 'direct') {
+      const peer = memberIds(chatId).find((id) => id !== uid);
+      if (!peer) return sendToUser(uid, { type: 'error', message: '對方已刪除帳號，無法傳送訊息' });
+      if (hasBlocked(uid, peer)) return sendToUser(uid, { type: 'error', message: '你已封鎖對方，解除封鎖後才能傳送訊息' });
+      if (hasBlocked(peer, uid)) return sendToUser(uid, { type: 'error', message: '目前無法傳送訊息給對方' });
+    }
     let replyTo = null;
     if (d.replyTo && q('SELECT 1 FROM messages WHERE id = ? AND chat_id = ?').get(Number(d.replyTo), chatId)) replyTo = Number(d.replyTo);
     postMessage(chatId, uid, type, text, att, replyTo);
@@ -882,7 +1208,7 @@ const wsHandlers = {
     const m = q('SELECT * FROM messages WHERE id = ?').get(Number(d.messageId));
     const text = String(d.text || '').slice(0, 5000);
     if (!m || m.sender_id !== uid || m.deleted || m.type !== 'text' || !text.trim()) return;
-    q('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?').run(text, now(), m.id);
+    q('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?').run(filterText(text), now(), m.id);
     broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
   },
 };
@@ -892,6 +1218,7 @@ wss.on('connection', (ws, req) => {
   const s = q('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!s) return ws.close(4001, 'unauthorized');
   const uid = s.user_id;
+  if (getUser(uid)?.banned) return ws.close(4003, 'banned');
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   const first = !online.has(uid);

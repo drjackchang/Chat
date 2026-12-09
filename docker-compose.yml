@@ -14,4 +14,6 @@ services:
       ALLOW_REGISTER: "true"
       MAX_UPLOAD_MB: "50"
       # 推播通知的聯絡方式（Apple 推播會檢查，請改成你的 Email 或網站網址）
+      OPERATOR_NAME: "你的名字或團隊名稱"
+      CONTACT_EMAIL: "you@example.com"   # 顯示在隱私權政策，上架必填
       VAPID_SUBJECT: "mailto:you@example.com"

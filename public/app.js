@@ -18,6 +18,9 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
   chat: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   settings: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
@@ -78,7 +81,7 @@ const S = {
   token: localStorage.getItem('linkup.token'),
   me: null, config: {},
   chats: new Map(), msgs: new Map(), hasMore: new Map(), loading: new Set(),
-  users: new Map(), friends: [],
+  users: new Map(), friends: [], blocked: new Set(), adminOpen: 0,
   circles: [], contacts: new Map(), circle: null, chatFilter: 'all', peopleKind: 'all', peopleTerm: '',
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
@@ -184,13 +187,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySetti
 
 const cacheUser = (u) => { if (u) S.users.set(u.id, { ...(S.users.get(u.id) || {}), ...u }); };
 function userOf(id) {
-  const u = S.users.get(id) || { id, displayName: '未知使用者' };
+  const u = S.users.get(id) || { id, displayName: '已刪除的帳號', gone: true };
   const nick = S.contacts?.get(id)?.nickname;
   return nick ? { ...u, displayName: nick, realName: u.displayName } : u;
 }
 
 // ── 聊天室資訊
-function otherMember(c) { return c.members.find((m) => m.id !== S.me.id) || c.members[0]; }
+function otherMember(c) { return c.members.find((m) => m.id !== S.me.id) || (c.type === 'direct' ? { id: 0 } : c.members[0]); }
 function chatMeta(c) {
   if (c.type === 'note') return { name: '我的筆記', sub: '只有你看得到的私人空間', av: (s) => avatar(null, '📝', 2, s) };
   if (c.type === 'direct') {
@@ -202,7 +205,9 @@ function chatMeta(c) {
 function preview(m, chat) {
   if (!m) return '';
   let t;
-  if (m.deleted) t = '訊息已收回';
+  if (m.removed) t = '訊息已被管理員移除';
+  else if (m.deleted) t = '訊息已收回';
+  else if (chat?.type === 'group' && isBlocked(m.senderId)) t = '已封鎖使用者的訊息';
   else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}` }[m.type] || m.text;
   if (m.type === 'system' || !chat || chat.type === 'note') return t;
   if (m.senderId === S.me.id) return '你：' + t;
@@ -232,7 +237,8 @@ async function boot() {
 }
 async function startApp() {
   renderShell();
-  await Promise.all([loadChats(), loadFriends(), loadCircles(), loadContacts()]);
+  await Promise.all([loadChats(), loadFriends(), loadCircles(), loadContacts(), loadBlocks()]);
+  if (S.me.role === 'admin') api('GET', '/api/admin/overview').then((o) => { S.adminOpen = o.openReports; if (o.openReports) toast(`有 ${o.openReports} 則檢舉待處理`); if (S.view === 'settings') renderSide(); }).catch(() => {});
   renderRailCircles();
   renderSide();
   connectWS();
@@ -250,17 +256,18 @@ async function loadFriends() {
   S.friends = friends;
   friends.forEach(cacheUser);
 }
-function logout(expired) {
+function logout(expired, message) {
   if (S.token && !expired) {
     const tok = S.token;
     disablePush(tok).finally(() => fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } }).catch(() => {}));
   }
   localStorage.removeItem('linkup.token');
   S.token = null; S.me = null; S.active = null;
-  S.chats.clear(); S.msgs.clear(); S.circles = []; S.contacts = new Map(); S.circle = null;
+  S.chats.clear(); S.msgs.clear(); S.circles = []; S.contacts = new Map(); S.circle = null; S.blocked = new Set(); S.adminOpen = 0;
   if (S.ws) { S.ws.onclose = null; S.ws.close(); S.ws = null; }
   renderAuth();
-  if (expired) toast('登入已過期，請重新登入');
+  if (message) toast(message, 5000);
+  else if (expired) toast('登入已過期，請重新登入');
 }
 
 // ── 登入 / 註冊
@@ -273,11 +280,15 @@ function renderAuth() {
     displayName: h('input', { class: 'input', placeholder: '朋友會看到的名字' }),
     password: h('input', { class: 'input', type: 'password', placeholder: '至少 6 個字元', autocomplete: 'current-password' }),
     inviteCode: h('input', { class: 'input', placeholder: '向管理員索取' }),
+    terms: h('input', { type: 'checkbox' }),
   };
   const regOnly = [
     h('label', { class: 'field' }, h('span', {}, '顯示名稱'), f.displayName),
     S.config.requireInvite ? h('label', { class: 'field' }, h('span', {}, '邀請碼'), f.inviteCode) : null,
   ].filter(Boolean);
+  const termsRow = h('label', { class: 'check-row terms-row' }, f.terms, h('span', {}, '我已閱讀並同意',
+    h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, '服務條款'), '與', h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, '隱私權政策'),
+    '，並了解本服務不容許任何令人反感的內容或騷擾行為。'));
   const submit = h('button', { class: 'btn primary', type: 'submit' }, '登入');
   const tabs = h('div', { class: 'tabs' });
   const setMode = (m) => {
@@ -286,7 +297,7 @@ function renderAuth() {
       h('button', { type: 'button', class: m === 'login' ? 'on' : '', onclick: () => setMode('login') }, '登入'),
       S.config.allowRegister !== false ? h('button', { type: 'button', class: m === 'register' ? 'on' : '', onclick: () => setMode('register') }, '註冊') : null,
     );
-    regOnly.forEach((el) => el.classList.toggle('hidden', m !== 'register'));
+    [...regOnly, termsRow].forEach((el) => el.classList.toggle('hidden', m !== 'register'));
     submit.textContent = m === 'login' ? '登入' : '建立帳號';
     f.password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
   };
@@ -295,7 +306,10 @@ function renderAuth() {
       e.preventDefault(); err.textContent = ''; submit.disabled = true;
       try {
         const body = { username: f.username.value.trim(), password: f.password.value };
-        if (mode === 'register') Object.assign(body, { displayName: f.displayName.value.trim(), inviteCode: f.inviteCode.value.trim() });
+        if (mode === 'register') {
+          if (!f.terms.checked) throw new Error('請先閱讀並同意服務條款與隱私權政策');
+          Object.assign(body, { displayName: f.displayName.value.trim(), inviteCode: f.inviteCode.value.trim(), acceptTerms: true });
+        }
         const r = await api('POST', mode === 'login' ? '/api/login' : '/api/register', body);
         S.token = r.token; localStorage.setItem('linkup.token', r.token);
         S.me = r.user; cacheUser(r.user);
@@ -307,11 +321,12 @@ function renderAuth() {
     h('label', { class: 'field' }, h('span', {}, 'ID'), f.username),
     ...regOnly,
     h('label', { class: 'field' }, h('span', {}, '密碼'), f.password),
-    err, submit);
+    termsRow, err, submit);
   root.replaceChildren(h('div', { class: 'aurora', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
     h('div', { class: 'auth-logo' }, h('img', { src: '/icon.svg', alt: '' }), h('h1', {}, S.config.name || 'LinkUp')),
     h('p', { class: 'auth-sub' }, '你的資料，存在你自己的伺服器上。'),
-    tabs, form)));
+    tabs, form,
+    h('div', { class: 'auth-legal' }, h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, '隱私權政策'), '・', h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, '服務條款')))));
   setMode('login');
   f.username.focus();
 }
@@ -553,9 +568,12 @@ function renderSettings() {
         h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', {}, '字體大小'), seg('font', [['s', '小'], ['m', '中'], ['l', '大']]))),
       h('div', { class: 'card' }, h('h4', {}, '聊天'),
         toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出')),
-      h('div', { class: 'card' }, h('h4', {}, '帳號安全'),
-        h('button', { class: 'btn', onclick: changePasswordModal }, '變更密碼'), ' ',
-        h('button', { class: 'btn danger', onclick: () => logout() }, icon('logout'), ' 登出')),
+      ...safetySettingsCards(),
+      h('div', { class: 'card' }, h('h4', {}, '帳號'),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn', onclick: changePasswordModal }, '變更密碼'),
+          h('button', { class: 'btn', onclick: () => logout() }, icon('logout'), ' 登出')),
+        h('button', { class: 'link-row danger', onclick: deleteAccountModal }, icon('trash'), h('span', {}, '刪除帳號'), h('em', {}, '永久刪除所有資料'))),
       h('div', { class: 'empty', style: { padding: '10px' } }, `${S.config.name || 'LinkUp'} · 自架伺服器 · ${location.host}`)));
 }
 function changePasswordModal() {
@@ -687,7 +705,7 @@ function renderMain() {
   R.msgList = h('div', { class: 'messages', onscroll: onMsgScroll });
   R.typingInd = h('div', { class: 'typing-ind' });
   R.newBtn = h('button', { class: 'new-btn hidden', onclick: () => { R.msgList.scrollTop = R.msgList.scrollHeight; R.newBtn.classList.add('hidden'); } }, '↓ 新訊息');
-  R.composer = buildComposer(chat);
+  R.composer = composerBlocker(chat) || buildComposer(chat);
   const head = h('div', { class: 'chat-head' },
     iconBtn('back', closeChat, '返回', 'back-btn'),
     R.headAv,
@@ -772,7 +790,9 @@ function msgEl(m, prev, chat) {
   const showAv = !mine && chat.type === 'group';
 
   let bubble;
-  if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
+  if (m.removed) bubble = h('div', { class: 'bubble deleted' }, '此訊息已被管理員移除');
+  else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
+  else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '🚫 已封鎖使用者的訊息（點一下顯示）');
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
   else if (m.type === 'image') {
     const a = m.attachment;
@@ -873,6 +893,11 @@ function messageMenu(m, x, y) {
     m.attachment ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
     mine && m.type === 'text' ? menuItem('編輯', 'edit', () => startEdit(m)) : null,
     mine ? menuItem('收回', 'trash', async () => { if (await confirmBox('要收回這則訊息嗎？所有人都將看不到內容。')) wsSend({ type: 'unsend', messageId: m.id }); }, true) : null,
+    !mine && m.senderId && chat.type !== 'note' ? menuItem('檢舉', 'flag', () => reportModal({ messageId: m.id, userId: m.senderId }), true) : null,
+    !mine && m.senderId && chat.type === 'group' && !isBlocked(m.senderId) ? menuItem(`封鎖 ${userOf(m.senderId).displayName}`, 'ban', () => blockUserFlow(m.senderId), true) : null,
+    S.me.role === 'admin' && !mine && chat.type !== 'note' ? menuItem('移除訊息（管理員）', 'shield', async () => {
+      if (await confirmBox('以管理員身分移除這則訊息？所有人都會看到「此訊息已被管理員移除」。')) api('DELETE', `/api/admin/messages/${m.id}`).then(() => toast('已移除')).catch((e) => toast(e.message));
+    }, true) : null,
   ]);
 }
 function forwardModal(m) {
@@ -905,6 +930,14 @@ function renderReplyBar() {
 }
 
 // ── 輸入區
+function composerBlocker(chat) {
+  if (chat?.type !== 'direct') return null;
+  if (chat.peerGone) return h('div', { class: 'composer-blocked' }, '對方已刪除帳號，無法再傳送訊息');
+  const peer = otherMember(chat).id;
+  if (!isBlocked(peer)) return null;
+  return h('div', { class: 'composer-blocked' }, icon('ban'), h('span', {}, '你已封鎖這位使用者'),
+    h('button', { class: 'btn', onclick: async () => { try { await setBlocked(peer, false); toast('已解除封鎖'); } catch (e) { toast(e.message); } } }, '解除封鎖'));
+}
 function buildComposer() {
   R.replyBar = h('div', { class: 'reply-bar hidden' });
   R.input = h('textarea', { rows: 1, placeholder: '輸入訊息', oninput: onInput, onkeydown: onKey, onpaste: onPaste });
@@ -1236,6 +1269,7 @@ function connectWS() {
   ws.onclose = (e) => {
     setConn(false);
     if (e.code === 4001) return logout(true);
+    if (e.code === 4003) return logout(true, '此帳號已被停權，如有疑問請聯絡管理員');
     if (S.token) setTimeout(connectWS, Math.min(1000 * 2 ** S.wsRetry++, 15000));
   };
 }
@@ -1330,6 +1364,32 @@ async function onEvent(ev) {
       break;
     }
     case 'error': toast(ev.message); break;
+    case 'me': {
+      S.me = { ...S.me, ...ev.user }; cacheUser(ev.user);
+      if (S.view === 'settings') renderSide();
+      break;
+    }
+    case 'admin_reports': {
+      const more = ev.open > S.adminOpen;
+      S.adminOpen = ev.open;
+      if (more) toast('🚩 收到新的檢舉，請到管理後台處理');
+      if (S.view === 'settings') renderSide();
+      ADM.redrawTabs?.();
+      break;
+    }
+    case 'user_deleted': {
+      S.users.delete(ev.userId);
+      await Promise.all([loadFriends(), loadCircles(), loadContacts(), loadChats()]).catch(() => {});
+      for (const id of S.msgs.keys()) if (id !== S.active) S.msgs.delete(id);
+      if (S.active) { if (S.chats.has(S.active)) { renderMain(); loadMessages(S.active); } else closeChat(); }
+      renderSide();
+      break;
+    }
+    case 'chat_reload': {
+      S.msgs.delete(ev.chatId);
+      if (S.active === ev.chatId) loadMessages(ev.chatId);
+      break;
+    }
   }
 }
 
