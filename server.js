@@ -9,6 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const { DatabaseSync } = require('node:sqlite');
+const webpush = require('web-push');
 
 // ───────────────────────── 設定 ─────────────────────────
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,6 +20,12 @@ const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== 'false';
 const INVITE_CODE = process.env.INVITE_CODE || '';
 const SERVER_NAME = process.env.SERVER_NAME || 'LinkUp';
+// Web Push：建議設定成你自己的 Email 或網站網址（Apple 推播服務會檢查）
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:admin@example.com';
+// 允許的推播服務主機（防止有人把伺服器當跳板去打任意網址）
+const PUSH_HOSTS = ['fcm.googleapis.com', 'android.googleapis.com', 'updates.push.services.mozilla.com', 'push.services.mozilla.com',
+  'web.push.apple.com', 'api.push.apple.com', 'notify.windows.com'];
+const PUSH_EXTRA_HOSTS = (process.env.PUSH_EXTRA_HOSTS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -81,6 +88,15 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  preview INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs(user_id);
 CREATE TABLE IF NOT EXISTS circles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -116,6 +132,17 @@ CREATE TABLE IF NOT EXISTS reactions (
   PRIMARY KEY (message_id, user_id)
 );
 `);
+
+// ── VAPID 金鑰：優先用環境變數，否則第一次啟動時自動產生並存在資料目錄
+let vapid;
+if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  vapid = { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+} else {
+  const f = path.join(DATA_DIR, 'vapid.json');
+  try { vapid = JSON.parse(fs.readFileSync(f, 'utf8')); }
+  catch { vapid = webpush.generateVAPIDKeys(); fs.writeFileSync(f, JSON.stringify(vapid), { mode: 0o600 }); }
+}
+webpush.setVapidDetails(VAPID_SUBJECT, vapid.publicKey, vapid.privateKey);
 
 const stmtCache = new Map();
 const q = (sql) => {
@@ -246,6 +273,7 @@ function postMessage(chatId, senderId, type, text, attachment = null, replyTo = 
     .run(chatId, senderId, type, text, attachment ? JSON.stringify(attachment) : null, replyTo, t).lastInsertRowid);
   const msg = getMsg(id);
   broadcastChat(chatId, { type: 'message', message: msg });
+  if (senderId) setImmediate(() => pushMessage(chatId, msg));
   if (senderId) {
     q('UPDATE chat_members SET last_read_id = ? WHERE chat_id = ? AND user_id = ?').run(id, chatId, senderId);
     broadcastChat(chatId, { type: 'read', chatId, userId: senderId, lastReadId: id });
@@ -608,6 +636,77 @@ route('PUT', '/api/contacts/:id', ({ user, params, body }) => {
       [...new Set(tags)].join(','), body.starred ? 1 : 0, now());
   q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now());
   return { ok: true };
+});
+
+// ── Web Push 推播（關掉網頁也收得到）
+function pushHostAllowed(endpoint) {
+  let u;
+  try { u = new URL(endpoint); } catch { return false; }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== 'https:') return false;
+  return PUSH_EXTRA_HOSTS.includes(host) || PUSH_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+}
+function unreadTotal(uid) {
+  return q(`SELECT COUNT(*) AS n FROM messages msg JOIN chat_members m ON m.chat_id = msg.chat_id AND m.user_id = ?
+            WHERE msg.id > m.last_read_id AND msg.sender_id IS NOT NULL AND msg.sender_id != ? AND msg.deleted = 0 AND m.muted = 0`).get(uid, uid).n;
+}
+function msgPreviewText(m) {
+  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}` }[m.type] || m.text;
+}
+function sendPush(sub, payload) {
+  return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: 24 * 3600, urgency: 'high' })
+    .catch((err) => {
+      if (err.statusCode === 404 || err.statusCode === 410) q('DELETE FROM push_subs WHERE endpoint = ?').run(sub.endpoint);
+      else console.warn('推播失敗', err.statusCode || '', err.body || err.message);
+      throw err;
+    });
+}
+function pushMessage(chatId, msg) {
+  try {
+    const subs = q(`SELECT s.* FROM push_subs s JOIN chat_members m ON m.user_id = s.user_id
+                    WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0`).all(chatId, msg.senderId);
+    if (!subs.length) return;
+    const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
+    const sender = getUser(msg.senderId);
+    const badges = new Map();
+    for (const sub of subs) {
+      const uid = sub.user_id;
+      if (!badges.has(uid)) badges.set(uid, unreadTotal(uid));
+      // 對方幫寄件人設定的暱稱優先
+      const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(uid, sender.id)?.nickname;
+      const name = nick || sender.display_name;
+      const payload = sub.preview
+        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}：` : '') + msgPreviewText(msg).slice(0, 200), icon: sender.avatar || '/icon.svg' }
+        : { title: SERVER_NAME, body: '你有一則新訊息', icon: '/icon.svg' };
+      Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
+      sendPush(sub, payload).catch(() => {});
+    }
+  } catch (e) { console.error(e); }
+}
+
+route('GET', '/api/push/key', () => ({ publicKey: vapid.publicKey }), { auth: false });
+route('POST', '/api/push/subscribe', ({ user, body }) => {
+  const sub = body.subscription || {};
+  const endpoint = String(sub.endpoint || '');
+  const p256dh = String(sub.keys?.p256dh || ''), auth = String(sub.keys?.auth || '');
+  if (endpoint.length > 1000 || !pushHostAllowed(endpoint)) fail(400, '不支援的推播服務');
+  if (!/^[A-Za-z0-9_-]{40,200}$/.test(p256dh) || !/^[A-Za-z0-9_-]{10,100}$/.test(auth)) fail(400, '推播金鑰格式錯誤');
+  q(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, preview, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, preview = excluded.preview`)
+    .run(endpoint, user.id, p256dh, auth, body.preview === false ? 0 : 1, now());
+  return { ok: true };
+});
+route('POST', '/api/push/unsubscribe', ({ user, body }) => {
+  q('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(String(body.endpoint || ''), user.id);
+  return { ok: true };
+});
+route('POST', '/api/push/test', async ({ user }) => {
+  const subs = q('SELECT * FROM push_subs WHERE user_id = ?').all(user.id);
+  if (!subs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
+  const results = await Promise.allSettled(subs.map((s) => sendPush(s, {
+    title: `${SERVER_NAME} 推播測試 🔔`, body: '成功了！關掉網頁也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true,
+  })));
+  return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length };
 });
 
 // ── 上傳

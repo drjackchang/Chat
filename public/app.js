@@ -83,7 +83,7 @@ const S = {
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
-  settings: Object.assign({ theme: 'auto', palette: 'aurora', font: 'm', enterSend: true, notify: false, sound: true },
+  settings: Object.assign({ theme: 'auto', palette: 'aurora', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
   menu: null,
 };
@@ -236,6 +236,8 @@ async function startApp() {
   renderRailCircles();
   renderSide();
   connectWS();
+  openChatFromUrl();
+  syncPush();
 }
 async function loadChats() {
   const { chats } = await api('GET', '/api/chats');
@@ -249,7 +251,10 @@ async function loadFriends() {
   friends.forEach(cacheUser);
 }
 function logout(expired) {
-  if (S.token && !expired) api('POST', '/api/logout').catch(() => {});
+  if (S.token && !expired) {
+    const tok = S.token;
+    disablePush(tok).finally(() => fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } }).catch(() => {}));
+  }
   localStorage.removeItem('linkup.token');
   S.token = null; S.me = null; S.active = null;
   S.chats.clear(); S.msgs.clear(); S.circles = []; S.contacts = new Map(); S.circle = null;
@@ -520,6 +525,7 @@ function renderSettings() {
       S.settings[key] = e.target.checked;
       if (onChange && (await onChange(e.target.checked)) === false) { S.settings[key] = false; e.target.checked = false; }
       saveSettings();
+      if (onChange) renderSettings();
     } }), h('span')));
 
   R.side.replaceChildren(
@@ -538,22 +544,15 @@ function renderSettings() {
             S.me = user; cacheUser(user); renderRail(); renderSettings(); toast('已儲存');
           } catch (e) { toast(e.message); }
         } }, '儲存個人資料')),
+      pushSettingsCard(toggle),
       h('div', { class: 'card' }, h('h4', {}, '外觀'),
         h('div', { class: 'field' }, h('span', {}, '主題'), seg('theme', [['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']])),
         h('div', { class: 'field' }, h('span', {}, '配色'), h('div', { class: 'palettes' }, THEMES.map((t) =>
           h('button', { class: 'palette' + (S.settings.palette === t.id ? ' on' : ''), onclick: () => { S.settings.palette = t.id; saveSettings(); renderSettings(); } },
             h('i', { style: { background: `linear-gradient(135deg, ${t.a}, ${t.b})` } }), t.name)))),
         h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', {}, '字體大小'), seg('font', [['s', '小'], ['m', '中'], ['l', '大']]))),
-      h('div', { class: 'card' }, h('h4', {}, '聊天與通知'),
-        toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出'),
-        toggle('notify', '桌面通知', '收到新訊息時跳出通知', async (on) => {
-          if (!on) return true;
-          if (!('Notification' in window)) { toast('此瀏覽器不支援通知'); return false; }
-          const p = await Notification.requestPermission();
-          if (p !== 'granted') { toast('通知權限被拒絕'); return false; }
-          return true;
-        }),
-        toggle('sound', '提示音', '收到新訊息時播放音效')),
+      h('div', { class: 'card' }, h('h4', {}, '聊天'),
+        toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出')),
       h('div', { class: 'card' }, h('h4', {}, '帳號安全'),
         h('button', { class: 'btn', onclick: changePasswordModal }, '變更密碼'), ' ',
         h('button', { class: 'btn danger', onclick: () => logout() }, icon('logout'), ' 登出')),
@@ -710,7 +709,7 @@ function renderChatHeader() {
   if (!chat || !R.headName) return;
   const meta = chatMeta(chat);
   R.headAv.replaceChildren(meta.av(40));
-  R.headName.replaceChildren(meta.name, meta.count ? h('span', { style: { color: 'var(--muted)', fontWeight: 500 } }, ` ${meta.count}`) : '', chat.type === 'direct' ? circleChips(otherMember(chat).id, 3) : null);
+  R.headName.replaceChildren(meta.name, meta.count ? h('span', { style: { color: 'var(--muted)', fontWeight: 500 } }, ` ${meta.count}`) : '', (chat.type === 'direct' && circleChips(otherMember(chat).id, 3)) || '');
   const typers = [...(S.typing.get(chat.id)?.keys() || [])];
   R.headSub.className = 's' + (typers.length ? ' typing' : '');
   R.headSub.textContent = typers.length ? (chat.type === 'group' ? `${typers.map((id) => userOf(id).displayName).join('、')} 正在輸入…` : '正在輸入…') : meta.sub;
@@ -1212,7 +1211,8 @@ function notify(chat, m) {
   const focused = document.visibilityState === 'visible' && document.hasFocus();
   if (focused && S.active === chat.id) return;
   ping();
-  if (!S.settings.notify || !('Notification' in window) || Notification.permission !== 'granted' || focused) return;
+  // 開了推播就交給 Service Worker 跳通知，避免重複
+  if (pushActive() || !('Notification' in window) || Notification.permission !== 'granted' || focused) return;
   const n = new Notification(chatMeta(chat).name, { body: preview(m, chat), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon.svg' });
   n.onclick = () => { window.focus(); openChat(chat.id); n.close(); };
 }

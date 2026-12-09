@@ -503,6 +503,7 @@ mark { background: color-mix(in srgb, #facc15 50%, transparent); color: inherit;
 .switch input:checked + span { background: var(--grad); }
 .switch input:checked + span::after { transform: translateX(18px); }
 .row-label { font-weight: 650; }
+.push-why { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; font-size: .84em; line-height: 1.6; background: color-mix(in srgb, #f59e0b 14%, transparent); border: 1px solid color-mix(in srgb, #f59e0b 35%, transparent); }
 .row-label small { display: block; font-weight: 400; color: var(--muted); font-size: .8em; }
 
 /* ── 對話框 */

@@ -16,6 +16,8 @@ services:
       INVITE_CODE: "請改成你自己的邀請碼"
       ALLOW_REGISTER: "true"
       MAX_UPLOAD_MB: "50"
+      # 推播通知的聯絡方式（Apple 推播會檢查，請改成你的 Email 或網站網址）
+      VAPID_SUBJECT: "mailto:you@example.com"
 
   # Cloudflare Tunnel：不用開路由器 port、不暴露家裡 IP，自動 HTTPS
   cloudflared:

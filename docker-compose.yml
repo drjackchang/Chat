@@ -13,3 +13,5 @@ services:
       # 全部人都註冊完後可改為 "false" 關閉註冊
       ALLOW_REGISTER: "true"
       MAX_UPLOAD_MB: "50"
+      # 推播通知的聯絡方式（Apple 推播會檢查，請改成你的 Email 或網站網址）
+      VAPID_SUBJECT: "mailto:you@example.com"

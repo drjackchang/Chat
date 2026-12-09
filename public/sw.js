@@ -1,6 +1,6 @@
-// 網路優先、離線時回退快取的簡易 Service Worker（讓 App 可安裝到主畫面）
-const CACHE = 'linkup-v2';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/people.js', '/icon.svg', '/manifest.webmanifest'];
+// LinkUp Service Worker：離線快取 + Web Push 推播通知
+const CACHE = 'linkup-v3';
+const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/people.js', '/push.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -20,4 +20,45 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html')))
   );
+});
+
+// ── 推播
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  e.waitUntil((async () => {
+    if (typeof d.badge === 'number' && self.navigator.setAppBadge) self.navigator.setAppBadge(d.badge).catch(() => {});
+    // 使用者正在看 LinkUp 時不跳通知（App 內會即時顯示）；測試通知例外
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (!d.test && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
+    await self.registration.showNotification(d.title || 'LinkUp', {
+      body: d.body || '你有一則新訊息',
+      icon: d.icon || '/icon.svg',
+      badge: '/icon.svg',
+      tag: d.tag || 'linkup',
+      renotify: true,
+      data: { chatId: d.chatId || null },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const chatId = e.notification.data && e.notification.data.chatId;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if ('focus' in w) {
+        await w.focus();
+        if (chatId) w.postMessage({ type: 'open-chat', chatId });
+        return;
+      }
+    }
+    await self.clients.openWindow(chatId ? `/?chat=${chatId}` : '/');
+  })());
+});
+
+// 推播服務更換訂閱時，通知開著的頁面重新註冊
+self.addEventListener('pushsubscriptionchange', (e) => {
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((ws) => ws.forEach((w) => w.postMessage({ type: 'push-resubscribe' }))));
 });

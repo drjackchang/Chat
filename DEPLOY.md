@@ -58,6 +58,25 @@
 - 連線會在 Cloudflare 那一端解密，理論上 Cloudflare 看得到傳輸內容。不過資料只存放在你的 NAS 上。如果在意這點，請選方案 B，或之後加上端對端加密。
 - 還可以再加一層 Cloudflare Access，例如只允許特定 Email 登入，等於在入口多一道門禁。
 
+## 推播通知（關掉網頁也收得到）
+
+推播已經內建，**但一定要用 HTTPS 開啟網站**（方案 A 或 B 都可以）。
+
+1. 在 compose 檔裡把 `VAPID_SUBJECT` 改成你的 Email，例如 `mailto:you@gmail.com`。
+2. 每台裝置都要各自開啟一次：進入「設定 → 推播通知 → 關掉網頁也收得到」，然後按「傳送測試通知」確認有收到。
+
+不同裝置的注意事項：
+
+| 裝置 | 怎麼開 |
+|---|---|
+| Android（Chrome、Edge、Samsung） | 直接在瀏覽器開啟即可。加入主畫面後體驗更好 |
+| **iPhone／iPad** | 需要 iOS 16.4 以上。**一定要先在 Safari 按「分享 → 加入主畫面」，再從主畫面的 LinkUp 圖示打開**，才能開啟推播。在 Safari 分頁裡無法開啟 |
+| 電腦（Chrome、Edge、Firefox、Safari） | 直接開啟即可。瀏覽器完全關閉時，要看瀏覽器是否允許在背景執行 |
+
+推播運作的方式：你的伺服器把**加密過的**通知交給手機或瀏覽器廠商的推播服務（Google、Apple、Mozilla），再由它送到你的裝置。這些推播服務無法讀到內容。如果在意連「有人傳訊息給你」這件事都不想透露，可以開啟「通知顯示訊息內容 → 關」。
+
+> 如果 NAS 設了對外防火牆，要允許 NAS **連出**到 `fcm.googleapis.com`、`*.push.apple.com`、`*.push.services.mozilla.com`、`*.notify.windows.com` 的 443 port（一般家用網路預設就允許）。
+
 ## 4. 方案 B：DSM 反向代理（不經過 Cloudflare）
 
 1. 進入控制台 →「登入入口」→「進階」→「反向代理伺服器」，按「新增」：

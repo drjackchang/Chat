@@ -19,7 +19,7 @@ LinkUp 是一套可以取代 LINE 的即時通訊系統。它架在你自己的�
 | 網絡圖 | 互動式關係圖：圈子是中心點，人的外圈色環顯示他屬於哪些圈子，虛線代表共同群組；可拖曳、縮放、聚焦 |
 | 圈子篩選 | 左側 Dock 和聊天列表的篩選籤，一鍵只看某個圈子的聊天；專案圈子可以一鍵開群組 |
 | 介面 | Aurora Islands 設計：浮動玻璃面板、流動極光背景、8 組漸層配色、深色／淺色、手機底部浮動導覽列 |
-| 通知 | 桌面通知、提示音、App 圖示徽章 |
+| **推播通知** | **關掉網頁、手機鎖定也收得到**（Web Push）。點通知直接開啟該聊天室，App 圖示會顯示未讀數；靜音的聊天室不推播，可切換隱私模式只顯示「你有一則新訊息」 |
 | PWA | 可以「加入主畫面」，在手機上像原生 App 一樣使用 |
 | 掌控 | 邀請碼註冊、可關閉註冊、資料全部在 `data/` 資料夾 |
 
@@ -54,6 +54,8 @@ docker compose up -d --build
 | `ALLOW_REGISTER` | `true` | 設為 `false` 即關閉註冊 |
 | `MAX_UPLOAD_MB` | 50 | 單一檔案上限 |
 | `SERVER_NAME` | LinkUp | 顯示的伺服器名稱 |
+| `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 自動產生 | 推播金鑰。沒有設定時，第一次啟動會自動產生並存成 `data/vapid.json`。**請和資料一起備份**，金鑰換掉後所有裝置都要重新開啟推播 |
 
 ## 上線到網路（讓家人朋友使用）
 
@@ -83,6 +85,5 @@ docker compose up -d --build
 
 - 語音／視訊通話（WebRTC）
 - 端對端加密（例如 Signal 協定）
-- 離線推播（Web Push / VAPID）
 - 原生 App（可用 Capacitor 包裝現有的 PWA）
 - 管理後台、登入次數限制
