@@ -440,10 +440,22 @@ function issueSession(uid) {
 }
 
 // ── 帳號
+// 前端檔案的版本：檔名、大小、修改時間算出的雜湊（public 用 volume 掛載、沒重啟也會更新）
+let appVersion = { at: 0, v: '' };
+function getAppVersion() {
+  if (Date.now() - appVersion.at < 30e3) return appVersion.v;
+  const hash = crypto.createHash('sha1');
+  for (const f of fs.readdirSync(PUBLIC_DIR).sort()) {
+    try { const st = fs.statSync(path.join(PUBLIC_DIR, f)); if (st.isFile()) hash.update(`${f}:${st.size}:${st.mtimeMs};`); } catch { /* ignore */ }
+  }
+  appVersion = { at: Date.now(), v: hash.digest('hex').slice(0, 12) };
+  return appVersion.v;
+}
 route('GET', '/api/config', () => ({
   name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576,
   operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(), apns: apns.enabled,
   aiStickers: !!(cfg.aiBaseUrl() && (cfg.aiModel() || cfg.aiImageModel())),
+  version: getAppVersion(),
 }), { auth: false });
 
 route('POST', '/api/register', ({ body }) => {

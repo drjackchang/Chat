@@ -162,6 +162,7 @@ const EN = {
   '拖曳移動照片，用滑桿或雙指縮放': 'Drag to move the photo, use the slider or pinch to zoom', '形狀': 'Shape', '加白邊': 'White border',
   ' 換一張照片': ' Choose another photo',
   '✨ 去背': '✨ Cutout',
+  '✨ Lian 有新版本，點這裡更新': '✨ A new version of Lian is ready — tap to update', '這則訊息需要更新 App 才能顯示': 'Update the app to see this message',
   '用 AI 做貼圖': 'Make a sticker with AI', 'AI 做貼圖': 'AI sticker', '可愛卡通': 'Cute', '扁平圖示': 'Flat', '手繪塗鴉': 'Doodle',
   '例如：一隻戴墨鏡的柴犬比讚，寫著「讚啦」': 'e.g. A shiba in sunglasses giving a thumbs up, with the words “Nice!”',
   '描述你想要的貼圖：角色、表情、動作，也可以指定要寫的字。': 'Describe your sticker: character, expression, pose — and any words to write on it.',

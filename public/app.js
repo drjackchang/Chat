@@ -742,7 +742,21 @@ function markRead(chatId, force = false) {
     updateBadges(); renderChatList();
   }
 }
-document.addEventListener('visibilitychange', () => { if (S.active) markRead(S.active); });
+document.addEventListener('visibilitychange', () => { if (S.active) markRead(S.active); if (!document.hidden) checkUpdate(true); });
+
+// ── 伺服器更新後，舊畫面自動換成新版（App 從背景回來、或重新連線時檢查）
+async function checkUpdate(fromBackground) {
+  if (!S.config?.version || S.updating) return;
+  let v;
+  try { v = (await api('GET', '/api/config')).version; } catch { return; }
+  if (!v || v === S.config.version) return;
+  const busy = CALL.cur || R.input?.value.trim() || document.querySelector('.modal-ov, .stk-modal');
+  if (!busy && fromBackground) { S.updating = true; location.reload(); return; }
+  if (S.updateShown) return;
+  S.updateShown = true;
+  const bar = h('button', { class: 'update-bar', onclick: () => { S.updating = true; location.reload(); } }, '✨ Lian 有新版本，點這裡更新');
+  document.body.append(bar);
+}
 window.addEventListener('focus', () => { if (S.active) markRead(S.active); });
 
 // ── 聊天主畫面
@@ -863,6 +877,9 @@ function msgEl(m, prev, chat) {
     bubble = h('div', { class: 'bubble' }, h('a', { class: 'file-card', href: a(m).url, download: a(m).name },
       h('div', { class: 'fi' }, icon('file')),
       h('div', {}, h('div', { class: 'fn' }, a(m).name), h('div', { class: 'fs' }, fmtSize(a(m).size) + ' · 點擊下載'))));
+  } else if (m.type !== 'text') {
+    // 以後新增的訊息種類：舊版畫面不要顯示成一串程式碼
+    bubble = h('div', { class: 'bubble deleted' }, '這則訊息需要更新 App 才能顯示');
   } else {
     const jumbo = !m.replyTo && isJumbo(m.text);
     bubble = h('div', { class: 'bubble' + (jumbo ? ' jumbo' : '') },
@@ -1323,6 +1340,7 @@ function connectWS() {
       if (S.active) { if (S.chats.has(S.active)) await loadMessages(S.active); else closeChat(); }
     }
     S.hadConnected = true;
+    checkUpdate(false);
   };
   ws.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   ws.onclose = (e) => {
