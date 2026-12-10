@@ -2,9 +2,9 @@
 # 用法：在 Container Manager →「專案」→ 新增，路徑選 Lian 資料夾，貼上本檔內容
 # 並在同資料夾建立 .env，內容：TUNNEL_TOKEN=你在 Cloudflare 取得的 Tunnel Token
 services:
-  linkup:
+  lian:
     build: .
-    container_name: linkup
+    container_name: lian
     restart: unless-stopped
     # 只在 NAS 內網開放（給區網直連或 DSM 反向代理用）；走 Tunnel 時可以整段拿掉
     ports:
@@ -29,10 +29,10 @@ services:
   # Cloudflare Tunnel：不用開路由器 port、不暴露家裡 IP，自動 HTTPS
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: linkup-tunnel
+    container_name: lian-tunnel
     restart: unless-stopped
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     depends_on:
-      - linkup
+      - lian

@@ -2,6 +2,8 @@
 
 **結論：可以架在 Synology NAS 上。最推薦的做法是「NAS 存資料，Cloudflare Tunnel 負責對外連線」。**
 
+> 第一次架設？請直接照 [docs/NAS-SETUP.md](docs/NAS-SETUP.md) 的步驟清單做，從準備到上線一步一步列好了。這份文件是各方案的說明與比較。
+
 | 方案 | 資料放哪 | 難度 | 適合 |
 |---|---|---|---|
 | **A. NAS + Cloudflare Tunnel（推薦）** | 你家的 NAS | ★★☆ | 想完全掌控資料，又不想開 port、不想處理憑證 |
@@ -18,32 +20,32 @@
 
 ## 2. 在 NAS 上跑起來
 
-1. 用 File Station 建立資料夾 `/docker/linkup`，把整個專案（`server.js`、`public/`、`package.json`、`Dockerfile`……）上傳進去。
+1. 用 File Station 建立資料夾 `/docker/lian`，把整個專案（`server.js`、`public/`、`package.json`、`Dockerfile`……）上傳進去。
 2. 開啟 Container Manager，選「專案」→「新增」：
-   - 專案名稱填 `linkup`
-   - 路徑選 `/docker/linkup`
+   - 專案名稱填 `lian`
+   - 路徑選 `/docker/lian`
    - 來源選「建立 docker-compose.yml」，貼上 `docker-compose.synology.yml` 的內容
    - 如果暫時不用 Cloudflare，先刪掉 `cloudflared` 那一段
 3. 記得把 `INVITE_CODE` 改成你自己的邀請碼，然後按下建置。
 4. 在區網內開啟 `http://NAS的IP:3000`，應該就能看到登入畫面。
 
-> 資料存放在 `/docker/linkup/data`：`linkup.db` 是所有訊息，`uploads/` 是照片和檔案。
+> 資料存放在 `/docker/lian/data`：`linkup.db` 是所有訊息，`uploads/` 是照片和檔案。
 > 建議用 **Hyper Backup** 或快照（Snapshot Replication）定期備份這個資料夾。
 
 ## 3. 用 Cloudflare Tunnel 讓外面連得到（方案 A）
 
 需要準備一個已經交給 Cloudflare 管理 DNS 的網域（免費方案就夠用）。
 
-1. 進入 Cloudflare Zero Trust 後台的 **Networks → Tunnels**，選擇 Create a tunnel，類型選 **Cloudflared**，名稱可以取 `linkup-nas`。
+1. 進入 Cloudflare Zero Trust 後台的 **Networks → Tunnels**，選擇 Create a tunnel，類型選 **Cloudflared**，名稱可以取 `lian-nas`。
 2. 在安裝說明那一頁複製 **Token**（`--token` 後面那一長串字）。
-3. 在 NAS 的 `/docker/linkup/` 建立一個 `.env` 檔：
+3. 在 NAS 的 `/docker/lian/` 建立一個 `.env` 檔：
    ```
    TUNNEL_TOKEN=貼上你的token
    ```
 4. 回到 Cloudflare，在 Tunnel 的 **Public Hostname** 新增一筆：
    - Subdomain 填 `chat`，Domain 選你的網域
-   - Service 選 `HTTP`，URL 填 `linkup:3000`（用容器名稱，不要填 localhost）
-5. 在 Container Manager 重新建置專案，`linkup-tunnel` 會自動連上。
+   - Service 選 `HTTP`，URL 填 `lian:3000`（用容器名稱，不要填 localhost）
+5. 在 Container Manager 重新建置專案，`lian-tunnel` 會自動連上。
 6. 手機開啟 `https://chat.你的網域`，選「加入主畫面」，就能當成 App 使用。
 
 這個方案的好處：
