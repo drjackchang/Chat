@@ -180,11 +180,13 @@
 ## A3. 在伺服器啟用 Android 推播
 
 1. 把剛剛下載的服務帳戶 JSON 放到伺服器的 `data/` 資料夾，例如改名成 `data/firebase-service-account.json`。
-2. 在 `docker-compose.yml`（NAS 的話是 `docker-compose.synology.yml`）把這一行的註解拿掉：
+2. 在 `docker-compose.yml` 把這一行的註解拿掉：
 
    ```yaml
    FCM_SERVICE_ACCOUNT_FILE: "/data/firebase-service-account.json"
    ```
+
+   Synology NAS 要改的是 **Container Manager 專案裡的 YAML**（專案 → `lian` → YAML 設定），不是 `docker-compose.synology.yml`。
 
 3. 重新建置並啟動容器。日誌出現 `Android 推播（FCM）已啟用：你的專案 ID` 就代表成功。
 

@@ -46,7 +46,7 @@
 
    | 要上傳 | 不需要上傳 |
    |---|---|
-   | `server.js`、`apns.js`、`package.json`、`package-lock.json`、`Dockerfile`、`.dockerignore`、`docker-compose.synology.yml`、整個 `public/` 資料夾 | `mobile/`、`docs/`（這兩個是 iOS App 和文件，伺服器用不到） |
+   | `server.js`、`apns.js`、`fcm.js`、`package.json`、`package-lock.json`、`Dockerfile`、`.dockerignore`、`docker-compose.synology.yml`、整個 `public/` 資料夾 | `mobile/`、`docs/`（這兩個是 iOS App 和文件，伺服器用不到） |
 
 4. 在 `/docker/lian` 裡新增一個空資料夾 `data`。之後所有訊息、照片和金鑰都會存在這裡。
 
@@ -58,6 +58,7 @@
 ├── public/
 ├── server.js
 ├── apns.js
+├── fcm.js
 ├── package.json
 ├── package-lock.json
 ├── Dockerfile
@@ -240,6 +241,17 @@ Cloudflare 的 TURN 有免費額度，家人朋友之間的通話量通常用不
 1. 把 Apple 的 `AuthKey_XXXX.p8` 放進 `/docker/lian/data/`。
 2. 在 compose 裡把 `APNS_KEY_ID`、`APNS_TEAM_ID`、`APNS_BUNDLE_ID`、`APNS_KEY_FILE` 四行的註解拿掉，填入你的值。
 3. 重新建置專案。容器日誌出現「Apple 推播（APNs）已啟用」，就代表設定成功了。
+
+## 之後要接 Android App 時
+
+1. 把 Firebase 服務帳戶金鑰放進 `/docker/lian/data/`，檔名改成 `firebase-service-account.json`（取得方式見 [mobile/README.md](../mobile/README.md) 的 Android 章節）。
+2. 修改**專案目前使用的 compose**：Container Manager → 專案 → `lian` → **YAML 設定**（或「動作 → 編輯」）。第 3 步是把內容貼進 Container Manager，所以實際生效的是 `/docker/lian/docker-compose.yml`，改 `docker-compose.synology.yml` 沒有作用。在 `environment:` 底下加一行（縮排要和上下行對齊）：
+
+   ```yaml
+   FCM_SERVICE_ACCOUNT_FILE: "/data/firebase-service-account.json"
+   ```
+
+3. 儲存後重新建置專案。容器日誌出現「Android 推播（FCM）已啟用：你的專案 ID」，就代表設定成功了。
 
 ---
 
