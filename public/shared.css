@@ -127,3 +127,23 @@ body.in-call { overflow: hidden; }
 .callrec-t b { font-size: .92em; }
 .callrec-t small { font-size: .76em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .callrec-btn { padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 700; font-size: .8em; }
+
+/* ───── 手機／平板／折疊機：貼齊可視範圍（theme-boot.js 設定 --vv-h、--vv-top） ───── */
+html.vv, html.vv body { overflow: hidden; overscroll-behavior: none; }
+html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); }
+@media (max-width: 760px) {
+  html.vv .shell.in-chat .main, html.vv .info { top: var(--vv-top, 0px) !important; bottom: auto !important; height: var(--vv-h, 100dvh) !important; }
+  /* 鍵盤打開時輸入框貼著鍵盤，不需要再留 Home 指示條的空間 */
+  html.kb-open .composer { padding-bottom: 8px !important; margin-bottom: 6px !important; }
+}
+/* 寬螢幕（平板、展開的折疊機）也避開瀏海、相機與狀態列 */
+@media (min-width: 761px) {
+  html[data-style="clean"] .shell, html[data-style="paper"] .shell {
+    padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box; }
+  html[data-style="neon"] .shell {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); box-sizing: border-box; }
+  html.kb-open[data-style="neon"] .shell { padding-bottom: 8px; }
+  html.kb-open .composer { padding-bottom: 8px !important; margin-bottom: 8px !important; }
+  /* 鍵盤打開、可視高度很矮時：標題列縮小，把空間留給訊息 */
+  html.kb-open .chat-head { padding-top: 6px !important; padding-bottom: 6px !important; min-height: 0 !important; }
+}
