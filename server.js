@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const { DatabaseSync } = require('node:sqlite');
 const webpush = require('web-push');
+const apns = require('./apns');
 
 // ───────────────────────── 設定 ─────────────────────────
 const PORT = Number(process.env.PORT) || 3000;
@@ -90,6 +91,14 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
+CREATE TABLE IF NOT EXISTS apns_tokens (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  preview INTEGER NOT NULL DEFAULT 1,
+  env TEXT,                      -- production | sandbox（第一次送出成功後記下）
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_apns_user ON apns_tokens(user_id);
 CREATE TABLE IF NOT EXISTS push_subs (
   endpoint TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -397,7 +406,7 @@ function issueSession(uid) {
 // ── 帳號
 route('GET', '/api/config', () => ({
   name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576,
-  operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(),
+  operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(), apns: apns.enabled,
 }), { auth: false });
 
 route('POST', '/api/register', ({ body }) => {
@@ -914,6 +923,7 @@ route('PATCH', '/api/admin/users/:id', ({ user, params, body }) => {
     if (body.banned) {
       q('DELETE FROM sessions WHERE user_id = ?').run(target.id);
       q('DELETE FROM push_subs WHERE user_id = ?').run(target.id);
+      q('DELETE FROM apns_tokens WHERE user_id = ?').run(target.id);
       kick(target.id, 4003, 'banned');
     }
   }
@@ -983,27 +993,38 @@ function sendPush(sub, payload) {
       throw err;
     });
 }
+// 送到 iOS App（APNs）；token 失效就刪掉，第一次成功時記下是正式或測試環境
+function sendApns(dev, payload) {
+  return apns.send(dev.token, dev.env, apns.toApns({ ...payload, threadId: payload.tag }), payload.tag).then((r) => {
+    if (r.ok && r.env !== dev.env) q('UPDATE apns_tokens SET env = ? WHERE token = ?').run(r.env, dev.token);
+    if (r.gone) q('DELETE FROM apns_tokens WHERE token = ?').run(dev.token);
+    if (!r.ok) throw new Error(r.reason || 'APNs 失敗');
+    return r;
+  });
+}
+const RECIPIENTS = (table) => `SELECT s.* FROM ${table} s JOIN chat_members m ON m.user_id = s.user_id
+  WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0
+  AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = m.user_id AND b.blocked_id = ?)`;
 function pushMessage(chatId, msg) {
   try {
-    const subs = q(`SELECT s.* FROM push_subs s JOIN chat_members m ON m.user_id = s.user_id
-                    WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0
-                    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = m.user_id AND b.blocked_id = ?)`).all(chatId, msg.senderId, msg.senderId);
-    if (!subs.length) return;
+    const subs = q(RECIPIENTS('push_subs')).all(chatId, msg.senderId, msg.senderId);
+    const devs = apns.enabled ? q(RECIPIENTS('apns_tokens')).all(chatId, msg.senderId, msg.senderId) : [];
+    if (!subs.length && !devs.length) return;
     const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
     const sender = getUser(msg.senderId);
     const badges = new Map();
-    for (const sub of subs) {
-      const uid = sub.user_id;
+    const payloadFor = (uid, preview) => {
       if (!badges.has(uid)) badges.set(uid, unreadTotal(uid));
       // 對方幫寄件人設定的暱稱優先
       const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(uid, sender.id)?.nickname;
       const name = nick || sender.display_name;
-      const payload = sub.preview
+      const payload = preview
         ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}：` : '') + msgPreviewText(msg).slice(0, 200), icon: sender.avatar || '/icon.svg' }
         : { title: SERVER_NAME, body: '你有一則新訊息', icon: '/icon.svg' };
-      Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
-      sendPush(sub, payload).catch(() => {});
-    }
+      return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
+    };
+    for (const sub of subs) sendPush(sub, payloadFor(sub.user_id, sub.preview)).catch(() => {});
+    for (const dev of devs) sendApns(dev, payloadFor(dev.user_id, dev.preview)).catch(() => {});
   } catch (e) { console.error(e); }
 }
 
@@ -1023,13 +1044,28 @@ route('POST', '/api/push/unsubscribe', ({ user, body }) => {
   q('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(String(body.endpoint || ''), user.id);
   return { ok: true };
 });
+// ── iOS App 的 APNs 裝置 token
+route('POST', '/api/push/apns', ({ user, body }) => {
+  if (!apns.enabled) fail(400, '伺服器尚未設定 Apple 推播（APNs），請管理員參考 mobile/README.md');
+  const token = String(body.token || '').toLowerCase();
+  if (!/^[0-9a-f]{64,200}$/.test(token)) fail(400, '推播 token 格式錯誤');
+  q(`INSERT INTO apns_tokens (token, user_id, preview, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, preview = excluded.preview`)
+    .run(token, user.id, body.preview === false ? 0 : 1, now());
+  return { ok: true };
+});
+route('POST', '/api/push/apns/unregister', ({ user, body }) => {
+  q('DELETE FROM apns_tokens WHERE token = ? AND user_id = ?').run(String(body.token || '').toLowerCase(), user.id);
+  return { ok: true };
+});
+
 route('POST', '/api/push/test', async ({ user }) => {
   const subs = q('SELECT * FROM push_subs WHERE user_id = ?').all(user.id);
-  if (!subs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
-  const results = await Promise.allSettled(subs.map((s) => sendPush(s, {
-    title: `${SERVER_NAME} 推播測試`, body: '成功了！關掉網頁也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true,
-  })));
-  return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length };
+  const devs = apns.enabled ? q('SELECT * FROM apns_tokens WHERE user_id = ?').all(user.id) : [];
+  if (!subs.length && !devs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
+  const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true };
+  const results = await Promise.allSettled([...subs.map((s) => sendPush(s, payload)), ...devs.map((d) => sendApns(d, payload))]);
+  return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length + devs.length };
 });
 
 // ── 上傳
@@ -1259,4 +1295,5 @@ server.listen(PORT, () => {
   console.log(`   資料目錄：${DATA_DIR}`);
   if (INVITE_CODE) console.log('   註冊需要邀請碼');
   if (!ALLOW_REGISTER) console.log('   已關閉公開註冊');
+  console.log(apns.enabled ? `   Apple 推播（APNs）已啟用：${apns.bundleId}` : '   Apple 推播（APNs）未設定，iOS App 收不到推播');
 });

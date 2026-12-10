@@ -3,3 +3,6 @@ data
 .git
 .env
 *.log
+mobile
+docs
+*.p8

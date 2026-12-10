@@ -1,6 +1,6 @@
 # LinkUp 開發紀錄
 
-> 最後更新：2026-12-09 · 程式碼：`drjackchang/chat` 的 `main` 分支（最新 commit `7e62e84`）
+> 最後更新：2026-12-10 · 程式碼：`drjackchang/chat` 的 `main` 分支
 
 LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存在你自己的伺服器上，例如 Synology NAS 或 VPS，不經過第三方。
 
@@ -16,7 +16,7 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 | 4 | 上架規劃 | ✅ 已決定方向 | — |
 | 5 | 上架必備功能：刪除帳號、檢舉／封鎖、管理後台、法律頁面 | ✅ 完成 | `a25bd4e` |
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
-| 7 | iOS App 打包（Capacitor + Apple 原生推播） | ⏳ 尚未開始 | — |
+| 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 程式完成，待在 Mac 上建置 | 見 git log |
 | 8 | 送審上架（先用 TestFlight） | ⏳ 尚未開始 | — |
 
 ---
@@ -76,6 +76,33 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 - **舊資料**：舊的鮮豔圈子顏色會自動換成新的配色。
 - 截圖：[`docs/screenshots/`](screenshots/)
 
+### 7. iOS App 打包
+- **`mobile/`**：Capacitor 9 的 iOS 專案，使用 Swift Package Manager，不需要 CocoaPods。
+  - App 打開後直接載入你的伺服器網址，所以網頁更新不必重新送審。
+  - 只要改 `linkup.config.json`（伺服器網址、Bundle ID、App 名稱）。
+- **原生外掛**：
+  - 推播（PushNotifications）
+  - App 圖示未讀數（Badge）
+  - 下載檔案用系統預覽開啟（Browser）
+  - 回到前景時同步（App）
+  - 鍵盤（Keyboard）
+- **Xcode 專案已設定好**：
+  - AppDelegate 會把推播 token 交給 Capacitor。
+  - 已加入 Push Notifications 的 entitlements。
+  - 已加入相機、麥克風、相簿的權限說明，以及加密出口聲明（`ITSAppUsesNonExemptEncryption = NO`）。
+  - 地區設為繁體中文。
+  - 已有滿版的 1024 圖示和啟動畫面。
+- **伺服器 `apns.js`**：
+  - 用 Node 內建的 http2 和 `.p8` 金鑰簽 ES256 JWT，直接送 Apple 推播，不需要額外套件。
+  - 會自動判斷正式或測試環境：Xcode 安裝的版本用 sandbox，TestFlight 和 App Store 版本用 production。
+  - token 失效（410）時自動刪除。
+- **網頁端 `public/native.js`**：
+  - 在 App 裡會自動改用原生推播、圖示徽章和系統下載。
+  - 點通知（包括 App 沒開時）會直接進入聊天室。
+  - 一般瀏覽器完全不受影響。
+- **相同的推播規則**：封鎖、靜音、隱私模式、暱稱、未讀數，和網頁推播的規則一樣。
+- 完整步驟見 [`mobile/README.md`](../mobile/README.md)，包括建立金鑰、Xcode 簽署、TestFlight 和送審填寫。
+
 ---
 
 ## 三、技術架構
@@ -94,7 +121,7 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 - [`DEPLOY.md`](../DEPLOY.md)：Synology Container Manager、Cloudflare Tunnel、DSM 反向代理，以及推播設定
 
 ### 環境變數
-`PORT`、`DATA_DIR`、`SERVER_NAME`、`OPERATOR_NAME`、`CONTACT_EMAIL`、`INVITE_CODE`、`ALLOW_REGISTER`、`MAX_UPLOAD_MB`、`VAPID_SUBJECT`、`VAPID_PUBLIC_KEY`／`VAPID_PRIVATE_KEY`、`PUSH_EXTRA_HOSTS`
+`PORT`、`DATA_DIR`、`SERVER_NAME`、`OPERATOR_NAME`、`CONTACT_EMAIL`、`INVITE_CODE`、`ALLOW_REGISTER`、`MAX_UPLOAD_MB`、`VAPID_SUBJECT`、`VAPID_PUBLIC_KEY`／`VAPID_PRIVATE_KEY`、`PUSH_EXTRA_HOSTS`、`APNS_KEY_ID`／`APNS_TEAM_ID`／`APNS_BUNDLE_ID`／`APNS_KEY_FILE`（或 `APNS_KEY`）
 
 其中註冊、邀請碼、營運者名稱和聯絡信箱，也可以在管理後台修改，後台的設定會覆蓋環境變數。
 
@@ -109,9 +136,12 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 | Service Worker：前景不跳通知、背景顯示通知、點通知開啟聊天室 | 通過 |
 | 瀏覽器端對端（桌機與手機）：聊天、圈子、網絡圖、搜尋、檢舉、封鎖、後台、停權 | 通過，無 JS 錯誤 |
 | 舊資料庫升級（角色欄位、圈子顏色） | 通過 |
+| Apple 推播（模擬 Apple 伺服器）：JWT 簽章、標頭、內容、正式／測試環境切換、隱私模式、封鎖、410 清除、登出、刪帳號 | 21 / 21 通過 |
+| App 模式（模擬 Capacitor 外掛）：要權限、註冊 token、徽章、點通知開聊天室（含冷啟動）、下載、拒絕權限、一般瀏覽器不受影響 | 17 / 17 通過 |
 
 ### 還沒驗證
 - 用真的手機接收推播（iPhone 和 Android）
+- 在 Xcode 實際建置 iOS App（這次的環境沒有 Mac，Xcode 專案是由 Capacitor CLI 產生後再修改的）
 - 實際部署到 Synology NAS 和 Cloudflare Tunnel
 - 在 Mac 和 iPhone 上看明體的實際效果（測試環境沒有中文明體字型）
 
@@ -119,11 +149,12 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 
 ## 五、接下來
 
-### 第 2 步：iOS App 打包（需要在你的 Mac 上用 Xcode）
-1. 用 Capacitor 把現有的 PWA 包成 iOS 專案。
-2. 推播改用 APNs：伺服器新增 APNs 發送，用 `.p8` 金鑰；App 端負責註冊並回傳 device token。
-3. 加上伺服器網址設定、相機／麥克風／相簿的權限說明，可以再加 Face ID 鎖定。
-4. 補齊原生體驗：分享、下載、鍵盤、安全區域。
+### 第 2 步：在 Mac 上建置 iOS App（程式已完成，照 `mobile/README.md` 做）
+1. `cd mobile && npm install && npx cap sync ios && npx cap open ios`（需要 Node 24 以上）。
+2. 在 Xcode 選擇開發團隊，確認有 Push Notifications capability。
+3. 在 Apple Developer 建立 APNs `.p8` 金鑰，放進伺服器的 `data/`，並在 compose 檔填好 `APNS_*`。
+4. 裝到 iPhone 測試推播、徽章、點通知開啟聊天室。
+5. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 LinkUp）。
 
 ### 第 3 步：送審上架
 1. 先在 App Store Connect 建立 App，用 TestFlight 內部測試。

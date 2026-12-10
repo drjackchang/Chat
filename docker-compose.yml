@@ -17,3 +17,8 @@ services:
       OPERATOR_NAME: "你的名字或團隊名稱"
       CONTACT_EMAIL: "you@example.com"   # 顯示在隱私權政策，上架必填
       VAPID_SUBJECT: "mailto:you@example.com"
+      # iOS App 的 Apple 推播（設定方式見 mobile/README.md）。把 .p8 金鑰放進 data/ 資料夾
+      # APNS_KEY_ID: "XXXXXXXXXX"
+      # APNS_TEAM_ID: "YYYYYYYYYY"
+      # APNS_BUNDLE_ID: "com.drjackchang.linkup"
+      # APNS_KEY_FILE: "/data/AuthKey_XXXXXXXXXX.p8"

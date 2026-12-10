@@ -62,6 +62,7 @@ docker compose up -d --build
 | `CONTACT_EMAIL` | （空） | 聯絡信箱，會顯示在設定頁和法律頁面。**上架時必填** |
 | `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 自動產生 | 推播金鑰。沒有設定時，第一次啟動會自動產生並存成 `data/vapid.json`。**請和資料一起備份**，金鑰換掉後所有裝置都要重新開啟推播 |
+| `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_BUNDLE_ID` / `APNS_KEY_FILE` | （空） | iOS App 的 Apple 推播設定，`APNS_KEY_FILE` 指向 `.p8` 金鑰檔（也可以用 `APNS_KEY` 直接放金鑰內容）。設定方式見 [mobile/README.md](mobile/README.md) |
 
 > `ALLOW_REGISTER`、`INVITE_CODE`、`OPERATOR_NAME`、`CONTACT_EMAIL` 也可以在 App 的「設定 → 管理後台 → 設定」直接修改。後台的設定會覆蓋環境變數。
 
@@ -70,6 +71,16 @@ docker compose up -d --build
 - **第一位註冊的帳號會自動成為管理員。** 舊資料庫升級時，最早註冊的帳號會成為管理員。
 - 管理員可以在「設定 → 管理後台」處理檢舉、停權帳號，也能把其他人設為管理員。
 - 有新檢舉時，在線上的管理員會即時收到提示。上架規範要求在 **24 小時內**處理檢舉。
+
+### iOS App
+
+`mobile/` 資料夾是用 Capacitor 包好的 iOS App。它會直接載入你的伺服器，並支援：
+
+- Apple 原生推播
+- App 圖示上的未讀數字
+- 點通知直接開啟聊天室
+
+用 Mac 上的 Xcode 打包，就能上傳 TestFlight 或 App Store。步驟請見 [mobile/README.md](mobile/README.md)。Android 繼續使用 PWA：用 Chrome 打開網站，再加入主畫面。
 
 ## 上線到網路（讓家人朋友使用）
 
@@ -99,5 +110,4 @@ docker compose up -d --build
 
 - 語音／視訊通話（WebRTC）
 - 端對端加密（例如 Signal 協定）
-- 原生 App（可用 Capacitor 包裝現有的 PWA）
 - 登入次數限制

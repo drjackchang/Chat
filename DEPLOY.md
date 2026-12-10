@@ -77,6 +77,15 @@
 
 > 如果 NAS 設了對外防火牆，要允許 NAS **連出**到 `fcm.googleapis.com`、`*.push.apple.com`、`*.push.services.mozilla.com`、`*.notify.windows.com` 的 443 port（一般家用網路預設就允許）。
 
+### iPhone 用 App 收推播（建議）
+
+iOS App（`mobile/` 資料夾）用的是 Apple 原生推播，不用加入主畫面，iOS 16 以上都能用。伺服器需要設定 Apple 的 `.p8` 金鑰：
+
+1. 把金鑰放進 `data/` 資料夾。
+2. 在 compose 檔填好 `APNS_KEY_ID`、`APNS_TEAM_ID`、`APNS_BUNDLE_ID`、`APNS_KEY_FILE`。
+
+完整步驟請見 [mobile/README.md](mobile/README.md)。如果 NAS 有對外防火牆，要允許 NAS 連出到 `api.push.apple.com` 和 `api.sandbox.push.apple.com` 的 443 port。
+
 ## 管理員與上架準備
 
 - 架好之後，**第一個註冊的帳號就是管理員**，請自己先註冊。

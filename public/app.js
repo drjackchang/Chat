@@ -225,7 +225,7 @@ function upsertChat(c) {
 // ── 啟動
 async function boot() {
   applySettings();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   try { S.config = await api('GET', '/api/config'); } catch { S.config = {}; }
   if (!S.token) return renderAuth();
   try { const { user } = await api('GET', '/api/me'); S.me = user; cacheUser(user); }
@@ -240,6 +240,7 @@ async function startApp() {
   renderSide();
   connectWS();
   openChatFromUrl();
+  openPendingNativeChat();
   syncPush();
 }
 async function loadChats() {
@@ -391,7 +392,7 @@ function updateBadges() {
   R.chatsBadge.textContent = n > 99 ? '99+' : n;
   R.chatsBadge.classList.toggle('hidden', !n);
   document.title = (n ? `(${n}) ` : '') + (S.config.name || 'LinkUp');
-  navigator.setAppBadge?.(n).catch?.(() => {});
+  setAppBadge(n);
 }
 function setConn(ok) { S.connected = ok; R.conn?.classList.toggle('ok', ok); R.conn && (R.conn.title = ok ? '已連線' : '連線中斷，重新連線中…'); }
 

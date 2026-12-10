@@ -3,11 +3,12 @@
 
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const pushActive = () => S.settings.push && pushSupported() && Notification.permission === 'granted';
+const pushSupported = () => NATIVE || ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+const pushActive = () => S.settings.push && pushSupported() && (NATIVE || Notification.permission === 'granted');
 
 /** 回傳為什麼不能開推播（null 代表可以） */
 function pushBlocker() {
+  if (NATIVE) return null;
   if (!window.isSecureContext) return '推播需要 HTTPS 連線（或 localhost）。請照 DEPLOY.md 設定 Cloudflare Tunnel 或反向代理。';
   if (isIOS() && !isStandalone()) return 'iPhone／iPad 請先在 Safari 按「分享 → 加入主畫面」，再從主畫面打開 LinkUp 開啟推播（需 iOS 16.4 以上）。';
   if (!pushSupported()) return '這個瀏覽器不支援推播通知。';
@@ -24,13 +25,14 @@ const sameKey = (buf, b64) => {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 };
 async function currentPushSub() {
-  if (!pushSupported()) return null;
+  if (NATIVE || !pushSupported()) return null;
   const reg = await navigator.serviceWorker.ready;
   return reg.pushManager.getSubscription();
 }
 
 /** 請求權限 → 訂閱推播服務 → 把訂閱交給 LinkUp 伺服器 */
 async function enablePush({ quiet = false } = {}) {
+  if (NATIVE) return nativeEnablePush({ quiet });
   const why = pushBlocker();
   if (why) { if (!quiet) toast(why, 6000); return false; }
   const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
@@ -49,6 +51,7 @@ async function enablePush({ quiet = false } = {}) {
   }
 }
 async function disablePush(token = S.token) {
+  if (NATIVE) return nativeDisablePush(token);
   const sub = await currentPushSub().catch(() => null);
   if (!sub) return;
   await fetch('/api/push/unsubscribe', {
@@ -67,7 +70,7 @@ async function testPush() {
   } catch (e) { toast(e.message, 4000); }
 }
 
-if ('serviceWorker' in navigator) {
+if (!NATIVE && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data?.type === 'open-chat' && S.me) {
       const id = Number(e.data.chatId);
@@ -90,7 +93,7 @@ function pushSettingsCard(toggle) {
   const why = pushBlocker();
   const on = pushActive();
   return h('div', { class: 'card' }, h('h4', {}, '推播通知'),
-    toggle('push', '關掉網頁也收得到', why ? '目前無法使用，原因見下方' : '手機鎖定、瀏覽器關閉時，新訊息也會跳通知', async (v) => {
+    toggle('push', NATIVE ? '新訊息通知' : '關掉網頁也收得到', why ? '目前無法使用，原因見下方' : NATIVE ? 'App 關閉或手機鎖定時，新訊息會跳通知' : '手機鎖定、瀏覽器關閉時，新訊息也會跳通知', async (v) => {
       if (v) { const ok = await enablePush(); if (ok) toast('推播已開啟'); return ok; }
       await disablePush(); return true;
     }),
@@ -98,5 +101,5 @@ function pushSettingsCard(toggle) {
     toggle('sound', '提示音', 'App 開著時收到新訊息播放音效'),
     why ? h('p', { class: 'push-why' }, why) : null,
     on ? h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn small', onclick: testPush }, '傳送測試通知')) : null,
-    !why && Notification.permission === 'denied' ? h('p', { class: 'push-why' }, '你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。') : null);
+    !NATIVE && !why && Notification.permission === 'denied' ? h('p', { class: 'push-why' }, '你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。') : null);
 }
