@@ -11,7 +11,7 @@ const KINDS = {
 };
 const CIRCLE_COLORS = ['#ef5a5a', '#f2994a', '#e6b422', '#27ae60', '#1fb5a6', '#2d9cdb', '#5b7cf0', '#9b6be0', '#e0609a', '#6b7a8f'];
 // 圈子以名稱第一個字當成印章
-const seal = (c) => Array.from((c?.name || '').trim())[0] || '圈';
+const seal = (c) => Array.from(t(c?.name || '').trim())[0] || t('圈');
 const CIRCLE_EMOJIS = ['🏠', '💼', '🍻', '🎓', '⛰️', '🎮', '📚', '🏃', '🎨', '🎵', '✈️', '🍜', '💡', '🚀', '🛠️', '📈', '❤️', '⚽', '🐾', '🌱', '🎬', '📷', '🧗', '🏸'];
 
 // ── 資料
@@ -287,7 +287,7 @@ async function contactCard(uid) {
   const drawChips = () => chips.replaceChildren(
     ...Object.entries(KINDS).map(([k, v]) => {
       const cs = S.circles.filter((c) => c.kind === k);
-      return cs.length ? h('div', { class: 'ct-group' }, h('small', {}, `${v.icon} ${v.label}`), h('div', {}, cs.map((c) => {
+      return cs.length ? h('div', { class: 'ct-group' }, h('small', {}, `${t(v.icon)} ${t(v.label)}`), h('div', {}, cs.map((c) => {
         const on = c.memberIds.includes(uid);
         return h('button', { class: 'cchip toggle' + (on ? ' on' : ''), style: { '--c': c.color }, onclick: async () => {
           try {
@@ -379,7 +379,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 function sv(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
-  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : document.createTextNode(t(String(c))));
   return el;
 }
 const NET = { pos: new Map(), view: { x: 0, y: 0, k: 1 }, focus: null, showGroups: true, sim: null };

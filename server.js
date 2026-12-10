@@ -183,6 +183,7 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
   if (!cols.has('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
   if (!cols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at INTEGER');
+  if (!cols.has('lang')) db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'zh'");
   // 圈子顏色隨介面改版更新
   const OLD = ['#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308', '#64748b'];
   const NEW = ['#c4661f', '#c23a2b', '#9e2a4a', '#6a4c8c', '#2b4c7e', '#2e6e80', '#2f6b4f', '#6b7a2e', '#b08a2e', '#5a5650'];
@@ -255,7 +256,7 @@ function publicUser(u) {
 }
 const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(Number(id));
 // 只回給本人：多帶角色
-const selfUser = (u) => u && { ...publicUser(u), role: u.role || 'user' };
+const selfUser = (u) => u && { ...publicUser(u), role: u.role || 'user', lang: u.lang || 'zh' };
 const isAdmin = (u) => u?.role === 'admin';
 function requireAdmin(u) { if (!isAdmin(u)) fail(403, '需要管理員權限'); }
 
@@ -482,6 +483,7 @@ route('PATCH', '/api/me', ({ user, body }) => {
     if (!v) fail(400, '名稱不可空白');
     q('UPDATE users SET display_name = ? WHERE id = ?').run(v, user.id);
   }
+  if (body.lang !== undefined && ['zh', 'en'].includes(body.lang)) q('UPDATE users SET lang = ? WHERE id = ?').run(body.lang, user.id);
   if (body.statusMsg !== undefined) q('UPDATE users SET status_msg = ? WHERE id = ?').run(String(body.statusMsg).slice(0, 80), user.id);
   if (body.avatar !== undefined) {
     if (body.avatar !== null && !UPLOAD_RE.test(String(body.avatar))) fail(400, '無效的頭像');
@@ -1012,7 +1014,10 @@ function unreadTotal(uid) {
   return q(`SELECT COUNT(*) AS n FROM messages msg JOIN chat_members m ON m.chat_id = msg.chat_id AND m.user_id = ?
             WHERE msg.id > m.last_read_id AND msg.sender_id IS NOT NULL AND msg.sender_id != ? AND msg.deleted = 0 AND m.muted = 0`).get(uid, uid).n;
 }
-function msgPreviewText(m) {
+// 推播文字依收件人的語言（使用者在 App 設定裡選的，會同步到伺服器）
+const isEn = (uid) => q('SELECT lang FROM users WHERE id = ?').get(uid)?.lang === 'en';
+function msgPreviewText(m, en = false) {
+  if (en) return { image: 'Sent a photo 📷', video: 'Sent a video 🎬', audio: 'Sent a voice message 🎤', sticker: m.attachment ? 'Sent a sticker' : `Sent a sticker ${m.text}`, file: `Sent a file: ${m.attachment?.name || ''}`, location: `Shared a location 📍 ${locationLabel(m.text)}`.trim(), call: callPreview(m.text, true) }[m.type] || m.text;
   return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}`, location: `分享了位置 📍 ${locationLabel(m.text)}`.trim(), call: callPreview(m.text) }[m.type] || m.text;
 }
 function sendPush(sub, payload) {
@@ -1048,9 +1053,10 @@ function pushMessage(chatId, msg) {
       // 對方幫寄件人設定的暱稱優先
       const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(uid, sender.id)?.nickname;
       const name = nick || sender.display_name;
+      const en = isEn(uid);
       const payload = preview
-        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}：` : '') + msgPreviewText(msg).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
-        : { title: SERVER_NAME, body: '你有一則新訊息', icon: '/icon-192.png' };
+        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}${en ? ': ' : '：'}` : '') + msgPreviewText(msg, en).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
+        : { title: SERVER_NAME, body: en ? 'You have a new message' : '你有一則新訊息', icon: '/icon-192.png' };
       return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
     };
     for (const sub of subs) sendPush(sub, payloadFor(sub.user_id, sub.preview)).catch(() => {});
@@ -1093,7 +1099,9 @@ route('POST', '/api/push/test', async ({ user }) => {
   const subs = q('SELECT * FROM push_subs WHERE user_id = ?').all(user.id);
   const devs = apns.enabled ? q('SELECT * FROM apns_tokens WHERE user_id = ?').all(user.id) : [];
   if (!subs.length && !devs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
-  const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon-192.png', test: true };
+  const payload = isEn(user.id)
+    ? { title: `${SERVER_NAME} test notification`, body: 'It works! You\'ll get new message notifications even when the app is closed.', tag: 'test', icon: '/icon-192.png', test: true }
+    : { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon-192.png', test: true };
   const targets = [...subs.map((s) => ({ kind: new URL(s.endpoint).hostname, run: () => sendPush(s, payload) })),
     ...devs.map((d) => ({ kind: 'Apple App', run: () => sendApns(d, payload) }))];
   const results = await Promise.allSettled(targets.map((t) => t.run()));
@@ -1363,9 +1371,11 @@ const RING_MS = 45000;        // 響鈴多久沒接就算未接
 const REJOIN_MS = 20000;      // 通話中網路斷線，等多久重新連上
 const CALL_STATUS = { ended: 1, missed: 1, rejected: 1, cancelled: 1, busy: 1, failed: 1 };
 
-function callPreview(text) {
+function callPreview(text, en = false) {
   let d = {};
   try { d = JSON.parse(text); } catch { /* ignore */ }
+  const dur = `${Math.floor((d.duration || 0) / 60)}:${String((d.duration || 0) % 60).padStart(2, '0')}`;
+  if (en) return d.status === 'ended' ? `${d.video ? '🎥 Video' : '📞 Voice'} call ${dur}` : `${d.video ? '🎥 Missed video' : '📞 Missed voice'} call`;
   const kind = d.video ? '視訊' : '語音';
   if (d.status === 'ended') return `${d.video ? '🎥' : '📞'} ${kind}通話 ${Math.floor((d.duration || 0) / 60)}:${String((d.duration || 0) % 60).padStart(2, '0')}`;
   return `${d.video ? '🎥' : '📞'} 未接${kind}來電`;
@@ -1401,7 +1411,8 @@ function pushCall(c) {
     const caller = getUser(c.caller);
     const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(c.callee, c.caller)?.nickname;
     const payload = {
-      title: nick || caller.display_name, body: c.video ? '🎥 視訊來電，點一下接聽' : '📞 語音來電，點一下接聽',
+      title: nick || caller.display_name,
+      body: isEn(c.callee) ? (c.video ? '🎥 Incoming video call — tap to answer' : '📞 Incoming voice call — tap to answer') : (c.video ? '🎥 視訊來電，點一下接聽' : '📞 語音來電，點一下接聽'),
       icon: caller.avatar || '/icon-192.png', chatId: c.chatId, tag: 'call-' + c.id, call: true,
     };
     for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload).catch(() => {});

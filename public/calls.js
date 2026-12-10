@@ -135,7 +135,7 @@ async function onCallEvent(ev) {
       CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user' };
       callUI(); startTone('ring');
       if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted' && !pushActive()) {
-        try { new Notification(userOf(ev.from).displayName, { body: ev.video ? '視訊來電' : '語音來電', tag: 'call-' + ev.callId }); } catch { /* ignore */ }
+        try { new Notification(userOf(ev.from).displayName, { body: t(ev.video ? '視訊來電' : '語音來電'), tag: 'call-' + ev.callId }); } catch { /* ignore */ }
       }
       break;
     }
@@ -252,7 +252,7 @@ function callUI() {
     c.els.ctrls);
   document.body.append(c.ui);
   document.body.classList.add('in-call');
-  c.clock = setInterval(() => { if (CALL.cur === c && c.state === 'active') c.els.status.textContent = (c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - c.startedAt) / 1000)); }, 1000);
+  c.clock = setInterval(() => { if (CALL.cur === c && c.state === 'active') c.els.status.textContent = t((c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - c.startedAt) / 1000))); }, 1000);
   renderCallUI();
 }
 function showLocal() {
@@ -273,10 +273,10 @@ function ctrlBtn(ic, label, fn, cls = '') {
 function renderCallUI() {
   const c = CALL.cur; if (!c?.els) return;
   const kind = c.video ? '視訊' : '語音';
-  c.els.status.textContent = {
+  c.els.status.textContent = t({
     calling: `${kind}通話撥號中…`, incoming: `${kind}來電`, connecting: '連線中…',
     active: (c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - (c.startedAt || Date.now())) / 1000)),
-  }[c.state];
+  }[c.state]);
   c.ui.classList.toggle('cam-off', !c.camOn);
   if (c.state === 'incoming') {
     c.els.ctrls.replaceChildren(

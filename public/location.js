@@ -76,12 +76,12 @@ async function shareLocation() {
   try {
     pos = await getPosition();
     const d = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) };
-    status.textContent = '已取得位置';
+    status.textContent = t('已取得位置');
     status.classList.add('ok');
     preview.replaceChildren(locationBubble({ text: JSON.stringify(d) }));
     labelIn.focus();
   } catch (e) {
-    status.textContent = e.message;
+    status.textContent = t(e.message);
     status.classList.add('err');
   }
   return close;

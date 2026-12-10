@@ -91,7 +91,7 @@ function deleteAccountModal() {
   ], [
     { label: '取消' },
     { label: '永久刪除', danger: true, onClick: async () => {
-      if (confirmIn.value.trim() !== '刪除') { toast('請在確認欄輸入「刪除」'); return false; }
+      if (!['刪除', 'delete'].includes(confirmIn.value.trim().toLowerCase())) { toast('請在確認欄輸入「刪除」'); return false; }
       await disablePush(S.token).catch(() => {});
       await api('DELETE', '/api/me', { password: pw.value });
       logout(true, '帳號已刪除，謝謝你使用');

@@ -3,6 +3,9 @@
 
 // ── 基礎工具
 const $ = (s, r = document) => r.querySelector(s);
+// 介面文字一律經過 t() 翻譯（i18n.js）；使用者輸入的內容請用 raw() 包起來，才不會被翻
+const I18N_ATTRS = new Set(['title', 'placeholder', 'aria-label', 'alt']);
+const raw = (s) => document.createTextNode(s == null ? '' : String(s));
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -11,9 +14,9 @@ function h(tag, attrs, ...children) {
     else if (k === 'style' && typeof v === 'object') for (const [sk, sv2] of Object.entries(v)) sk.startsWith('--') ? el.style.setProperty(sk, sv2) : (el.style[sk] = sv2);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (['value', 'checked', 'disabled', 'muted'].includes(k)) el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
+    else el.setAttribute(k, v === true ? '' : I18N_ATTRS.has(k) ? t(v) : v);
   }
-  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : t(String(c)));
   return el;
 }
 
@@ -131,6 +134,7 @@ function dayLabel(t) {
   if (sameDay(t, n)) return '今天';
   const y = new Date(n); y.setDate(n.getDate() - 1);
   if (sameDay(t, y)) return '昨天';
+  if (LANG === 'en') return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${'日一二三四五六'[d.getDay()]}）`;
 }
 function presenceText(u) {
@@ -222,7 +226,7 @@ function userOf(id) {
 // ── 聊天室資訊
 function otherMember(c) { return c.members.find((m) => m.id !== S.me.id) || (c.type === 'direct' ? { id: 0 } : c.members[0]); }
 function chatMeta(c) {
-  if (c.type === 'note') return { name: '我的筆記', sub: '只有你看得到的私人空間', av: (s) => avatar(null, '筆', 2, s) };
+  if (c.type === 'note') return { name: '我的筆記', sub: '只有你看得到的私人空間', av: (s) => avatar(null, t('筆'), 2, s) };
   if (c.type === 'direct') {
     const u = userOf(otherMember(c).id);
     return { name: u.displayName, sub: presenceText(u), user: u, av: (s, dot = true) => avatar(u.avatar, u.displayName, u.id, s, dot && u.online) };
@@ -235,11 +239,17 @@ function preview(m, chat) {
   if (m.removed) t = '訊息已被管理員移除';
   else if (m.deleted) t = '訊息已收回';
   else if (chat?.type === 'group' && isBlocked(m.senderId)) t = '已封鎖使用者的訊息';
+  else if (m.type === 'text') return prefixed(m, chat, m.text);
   else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}`, location: m.type === 'location' ? locPreview(m) : '', call: m.type === 'call' ? callPreviewText(m) : '' }[m.type] || m.text;
-  if (m.type === 'system' || !chat || chat.type === 'note') return t;
-  if (m.senderId === S.me.id) return '你：' + t;
-  if (chat.type === 'group') return userOf(m.senderId).displayName + '：' + t;
-  return t;
+  return prefixed(m, chat, window.t(t));
+}
+// 預覽前面加上「你：」或發話者名字；回傳的是已翻譯好的文字，畫面上請用 raw() 放進去
+function prefixed(m, chat, text) {
+  const sep = LANG === 'en' ? ': ' : '：';
+  if (m.type === 'system' || !chat || chat.type === 'note') return text;
+  if (m.senderId === S.me.id) return window.t('你：') + text;
+  if (chat.type === 'group') return userOf(m.senderId).displayName + sep + text;
+  return text;
 }
 function sortedChats() {
   return [...S.chats.values()]
@@ -264,6 +274,8 @@ async function boot() {
 }
 async function startApp() {
   renderShell();
+  // 讓伺服器知道推播要用哪種語言
+  if (S.me.lang !== LANG) api('PATCH', '/api/me', { lang: LANG }).then(({ user }) => { S.me = user; }).catch(() => {});
   await Promise.all([loadChats(), loadFriends(), loadCircles(), loadContacts(), loadBlocks()]);
   if (S.me.role === 'admin') api('GET', '/api/admin/overview').then((o) => { S.adminOpen = o.openReports; if (o.openReports) toast(`有 ${o.openReports} 則檢舉待處理`); if (S.view === 'settings') renderSide(); }).catch(() => {});
   renderRailCircles();
@@ -328,7 +340,7 @@ function renderAuth() {
       S.config.allowRegister !== false ? h('button', { type: 'button', class: m === 'register' ? 'on' : '', onclick: () => setMode('register') }, '註冊') : null,
     );
     [...regOnly, termsRow].forEach((el) => el.classList.toggle('hidden', m !== 'register'));
-    submit.textContent = m === 'login' ? '登入' : '建立帳號';
+    submit.textContent = t(m === 'login' ? '登入' : '建立帳號');
     f.password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
   };
   const form = h('form', {
@@ -344,7 +356,7 @@ function renderAuth() {
         S.token = r.token; localStorage.setItem('linkup.token', r.token);
         S.me = r.user; cacheUser(r.user);
         await startApp();
-      } catch (ex) { err.textContent = ex.message; }
+      } catch (ex) { err.textContent = t(ex.message); }
       finally { submit.disabled = false; }
     },
   },
@@ -408,7 +420,7 @@ function renderWelcome() {
   const online = peopleIds().filter((id) => userOf(id).online);
   const tile = (emoji, title, sub, fn) => h('button', { class: 'tile', onclick: fn }, h('span', { class: 'tile-emo' }, icon(emoji)), h('b', {}, title), h('small', {}, sub));
   R.main.replaceChildren(h('div', { class: 'welcome' }, h('div', { class: 'welcome-inner' },
-    h('div', { class: 'hello' }, `${greet}，`),
+    h('div', { class: 'hello' }, LANG === 'en' ? t(greet) + ',' : `${greet}，`),
     h('h1', { class: 'grad-text' }, S.me.displayName),
     h('p', { class: 'lead' }, online.length ? `${online.length} 位朋友現在在線上` : '你的對話，只存在你自己的伺服器。'),
     online.length ? h('div', { class: 'online-row' }, online.slice(0, 8).map((id) => { const u = userOf(id); return h('button', { title: u.displayName, onclick: () => openDirect(id) }, avatar(u.avatar, u.displayName, id, 46, true), h('small', {}, u.displayName)); })) : null,
@@ -428,7 +440,7 @@ function updateBadges() {
   document.title = (n ? `(${n}) ` : '') + (S.config.name || 'Lian');
   setAppBadge(n);
 }
-function setConn(ok) { S.connected = ok; R.conn?.classList.toggle('ok', ok); R.conn && (R.conn.title = ok ? '已連線' : '連線中斷，重新連線中…'); }
+function setConn(ok) { S.connected = ok; R.conn?.classList.toggle('ok', ok); R.conn && (R.conn.title = t(ok ? '已連線' : '連線中斷，重新連線中…')); }
 
 // ── 側邊欄
 function renderSide() {
@@ -485,7 +497,7 @@ function renderChatList() {
     const typers = [...(S.typing.get(c.id)?.keys() || [])];
     const pv = typers.length
       ? h('div', { class: 'preview typing' }, c.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入…` : '正在輸入…')
-      : h('div', { class: 'preview' }, preview(c.lastMessage, c) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
+      : h('div', { class: 'preview' }, raw(preview(c.lastMessage, c)) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
     return h('div', {
       class: 'chat-item' + (c.id === S.active ? ' active' : ''),
       onclick: () => openChat(c.id),
@@ -581,7 +593,7 @@ function renderSettings() {
       h('div', { class: 'card' },
         h('div', { class: 'profile-hero' },
           h('div', { title: '更換頭像', onclick: () => avatarIn.click() }, avatar(me.avatar, me.displayName, me.id, 64)),
-          h('div', {}, h('div', { style: { fontWeight: 700, fontSize: '1.1em' } }, me.displayName), h('div', { class: 'id' }, `ID：${me.username}`), h('div', { class: 'id' }, '點擊頭像即可更換'))),
+          h('div', {}, h('div', { style: { fontWeight: 700, fontSize: '1.1em' } }, me.displayName), h('div', { class: 'id' }, LANG === 'en' ? `ID: ${me.username}` : `ID：${me.username}`), h('div', { class: 'id' }, '點擊頭像即可更換'))),
         avatarIn,
         h('label', { class: 'field' }, h('span', {}, '顯示名稱'), nameIn),
         h('label', { class: 'field' }, h('span', {}, '狀態消息'), statusIn),
@@ -593,6 +605,12 @@ function renderSettings() {
         } }, '儲存個人資料')),
       pushSettingsCard(toggle),
       h('div', { class: 'card' }, h('h4', {}, '外觀'),
+        h('div', { class: 'field' }, h('span', {}, '語言 Language'), h('div', { class: 'seg' }, [['auto', '跟隨裝置'], ['zh', '繁體中文'], ['en', 'English']].map(([v, label]) =>
+          h('button', { class: (S.settings.lang || 'auto') === v ? 'on' : '', onclick: () => {
+            if ((S.settings.lang || 'auto') === v) return;
+            S.settings.lang = v; saveSettings();
+            location.reload();   // 換語言後重新載入，所有畫面一次換好
+          } }, v === 'zh' ? raw(label) : label)))),
         h('div', { class: 'field' }, h('span', {}, '介面風格'), seg('style', STYLES.map((s) => [s.id, s.name]))),
         h('div', { class: 'field' }, h('span', {}, '主題'), seg('theme', [['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']])),
         h('div', { class: 'field' }, h('span', {}, '配色'), h('div', { class: 'palettes' }, THEMES.map((t) =>
@@ -765,11 +783,11 @@ function renderChatHeader() {
   R.headName.replaceChildren(meta.name, meta.count ? h('span', { style: { color: 'var(--muted)', fontWeight: 500 } }, ` ${meta.count}`) : '', (chat.type === 'direct' && circleChips(otherMember(chat).id, 3)) || '');
   const typers = [...(S.typing.get(chat.id)?.keys() || [])];
   R.headSub.className = 's' + (typers.length ? ' typing' : '');
-  R.headSub.textContent = typers.length ? (chat.type === 'group' ? `${typers.map((id) => userOf(id).displayName).join('、')} 正在輸入…` : '正在輸入…') : meta.sub;
-  R.typingInd.replaceChildren(...(typers.length ? [h('span', { class: 'dots' }, h('span'), h('span'), h('span')), chat.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入` : '對方正在輸入'] : []));
+  R.headSub.textContent = t(typers.length ? (chat.type === 'group' ? `${typers.map((id) => userOf(id).displayName).join('、')} 正在輸入…` : '正在輸入…') : meta.sub);
+  R.typingInd.replaceChildren(...(typers.length ? [h('span', { class: 'dots' }, h('span'), h('span'), h('span')), t(chat.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入` : '對方正在輸入')] : []));
   const pm = chat.pinnedMessage;
   R.pinBar.replaceChildren(...(pm && !pm.deleted ? [h('div', { class: 'pin-bar', onclick: () => jumpTo(pm.id) },
-    icon('pin'), h('div', { class: 't' }, h('b', {}, userOf(pm.senderId).displayName + '：'), preview(pm)),
+    icon('pin'), h('div', { class: 't' }, h('b', {}, userOf(pm.senderId).displayName + (LANG === 'en' ? ': ' : '：')), raw(preview(pm))),
     iconBtn('x', (e) => { e.stopPropagation(); patchChat(chat.id, { pinnedMessageId: null }); }, '取消置頂'))] : []));
 }
 function onMsgScroll() {
@@ -969,7 +987,7 @@ function renderReplyBar() {
   R.replyBar.classList.remove('hidden');
   R.replyBar.replaceChildren(
     icon(S.editing ? 'edit' : 'reply'),
-    h('div', { class: 't' }, h('b', {}, S.editing ? '編輯訊息' : `回覆 ${userOf(m.senderId).displayName}`), preview(m)),
+    h('div', { class: 't' }, h('b', {}, S.editing ? '編輯訊息' : `回覆 ${userOf(m.senderId).displayName}`), raw(preview(m))),
     iconBtn('x', () => { if (S.editing) { R.input.value = ''; autoGrow(); updateSendBtn(); } S.replyTo = null; S.editing = null; renderReplyBar(); }, '取消'));
 }
 
@@ -1006,7 +1024,7 @@ function autoGrow() { R.input.style.height = 'auto'; R.input.style.height = Math
 function updateSendBtn() {
   const empty = !R.input.value.trim();
   R.sendBtn.replaceChildren(icon(empty && !S.editing ? 'mic' : S.editing ? 'check' : 'send'));
-  R.sendBtn.title = empty && !S.editing ? '錄製語音' : '送出';
+  R.sendBtn.title = t(empty && !S.editing ? '錄製語音' : '送出');
 }
 let lastTyping = 0;
 function onInput() {
@@ -1104,7 +1122,7 @@ async function sendFiles(files) {
         extra = await imageDims(file);
       } else if (file.type.startsWith('video/')) type = 'video';
       else if (file.type.startsWith('audio/')) type = 'audio';
-      const att = await uploadXHR(file, (p) => { t.textContent = `上傳中 ${file.name}… ${Math.round(p * 100)}%`; });
+      const att = await uploadXHR(file, (p) => { t.textContent = window.t(`上傳中 ${file.name}… ${Math.round(p * 100)}%`); });
       if (wsReady()) wsSend({ type: 'send', chatId, msgType: type, attachment: { ...att, ...extra, mime: file.type } });
     } catch (e) { toast(e.message); }
     finally { t.remove(); }
@@ -1196,7 +1214,7 @@ async function renderInfo() {
     chat.type === 'group' ? [
       h('div', { class: 'section-title' }, `成員 ${chat.members.length}`),
       chat.members.map((m) => { const u = userOf(m.id); return h('div', { class: 'chat-item', onclick: () => u.id !== S.me.id && profileModal(u) },
-        avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? '（你）' : '')), h('div', { class: 'sub' }, presenceText(u)))); }),
+        avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? t('（你）') : '')), h('div', { class: 'sub' }, presenceText(u)))); }),
     ] : null,
     h('div', { class: 'section-title' }, '照片・影片'), media,
     h('div', { class: 'section-title' }, '檔案・語音'), files,
@@ -1286,7 +1304,7 @@ function notify(chat, m) {
   ping();
   // 開了推播就交給 Service Worker 跳通知，避免重複
   if (pushActive() || !('Notification' in window) || Notification.permission !== 'granted' || focused) return;
-  const n = new Notification(chatMeta(chat).name, { body: preview(m, chat), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon-192.png' });
+  const n = new Notification(t(chatMeta(chat).name), { body: t(preview(m, chat)), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon-192.png' });
   n.onclick = () => { window.focus(); openChat(chat.id); n.close(); };
 }
 

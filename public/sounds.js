@@ -60,7 +60,7 @@ function soundPicker() {
   const draw = () => wrap.replaceChildren(...SOUNDS.map((s) => h('button', {
     class: 'sound-chip' + (S.settings.soundType === s.id ? ' on' : ''),
     onclick: () => { S.settings.soundType = s.id; saveSettings(); playSound(s.id); draw(); },
-  }, '♪ ' + s.name)));
+  }, '♪ ' + t(s.name))));
   draw();
   return wrap;
 }

@@ -1,0 +1,290 @@
+'use strict';
+/* ───────────── 介面語言（繁體中文／English） ─────────────
+ * 程式裡的文字都直接寫中文；選英文時，h() 產生元素、toast、提示文字時會經過 t() 翻譯。
+ * 字典的 key 就是畫面上的中文原文，{0}、{1}… 代表會變動的部分（名字、數字…），
+ * 變動的部分本身如果也是介面文字（例如「視訊」），會再翻一次。
+ * 使用者打的訊息內容不經過 t()，不會被翻。
+ */
+
+const LANG_PREF = (() => {
+  try {
+    const saved = localStorage.getItem('linkup.settings');
+    const s = JSON.parse(saved || '{}');
+    // 已經在用的裝置（有設定但還沒選過語言）維持中文，不會突然變成英文；新安裝才跟隨裝置語言
+    if (saved && !s.lang) { s.lang = 'zh'; localStorage.setItem('linkup.settings', JSON.stringify(s)); }
+    return s.lang || 'auto';
+  } catch { return 'auto'; }
+})();
+// 「跟隨裝置」：裝置的語言清單裡有中文就用中文，否則用英文
+const LANG = LANG_PREF === 'zh' || LANG_PREF === 'en' ? LANG_PREF
+  : [navigator.language, ...(navigator.languages || [])].some((l) => /^zh\b/i.test(l || '')) ? 'zh' : 'en';
+document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
+
+const EN = {
+  // ── 共用
+  '取消': 'Cancel', '儲存': 'Save', '建立': 'Create', '確認': 'Confirm', '確定': 'OK', '關閉': 'Close', '返回': 'Back',
+  '刪除': 'Delete', '編輯': 'Edit', '完成': 'Done', '傳送': 'Send', '送出': 'Send', '更多': 'More', '搜尋': 'Search',
+  '載入中…': 'Loading…', '已儲存': 'Saved', '已更新': 'Updated', '邀請': 'Invite', '變更': 'Change', '改名': 'Rename',
+  '名稱': 'Name', '類型': 'Type', '顏色': 'Color', '說明': 'Details', '狀態': 'Status', '備註': 'Notes', '全部': 'All', '未讀': 'Unread',
+  '我': 'Me', '你': 'You', '（你）': ' (you)', '使用者': 'User', '管理員': 'Admin', '系統': 'System', '其他': 'Other',
+  '複製': 'Copy', '已複製': 'Copied', '下載': 'Download', '貼圖': 'Sticker', '訊息': 'Messages', '群組': 'Groups',
+  // 介面風格、配色
+  '紫藍': 'Violet', '青綠': 'Teal', '海藍': 'Ocean', '草綠': 'Green', '橙': 'Orange', '莓紅': 'Berry', '石墨': 'Graphite',
+  '清爽': 'Clean', '霓光': 'Neon', '紙本': 'Paper', '介面風格：': 'Style: ',
+  // 時間、上線狀態
+  '昨天': 'Yesterday', '今天': 'Today', '線上': 'Online', '離線': 'Offline', '剛剛上線': 'Active just now',
+  '{0} 分鐘前上線': 'Active {0} min ago', '{0} 小時前上線': 'Active {0} h ago', '最後上線 {0}': 'Last seen {0}',
+  // 連線、錯誤
+  '登入已過期': 'Your session has expired', '登入已過期，請重新登入': 'Your session has expired. Please log in again.',
+  '錯誤 {0}': 'Error {0}', '上傳失敗': 'Upload failed', '已連線': 'Connected',
+  '連線中斷，重新連線中…': 'Disconnected, reconnecting…', '連線中斷，正在重新連線…': 'Disconnected, reconnecting…',
+  // 聊天列表
+  '已刪除的帳號': 'Deleted account', '我的筆記': 'My Notes', '只有你看得到的私人空間': 'A private space only you can see',
+  '筆': 'N', '{0} 位成員': '{0} members', '訊息已被管理員移除': 'Message removed by admin', '訊息已收回': 'Message unsent',
+  '已封鎖使用者的訊息': 'Message from a blocked user', '[圖片]': '[Photo]', '[影片]': '[Video]', '[語音訊息]': '[Voice message]',
+  '[貼圖]': '[Sticker]', '[檔案] {0}': '[File] {0}', '[位置]': '[Location]', '[位置] {0}': '[Location] {0}', '[通話]': '[Call]', '[通話] {0}': '[Call] {0}',
+  '你：': 'You: ', '有 {0} 則檢舉待處理': '{0} reports waiting for review',
+  // 登入、註冊
+  '例如 amy_chen': 'e.g. amy_chen', '朋友會看到的名字': 'The name your friends will see', '至少 6 個字元': 'At least 6 characters',
+  '向管理員索取': 'Ask the admin', '顯示名稱': 'Display name', '邀請碼': 'Invite code', '我已閱讀並同意': 'I have read and agree to the',
+  '服務條款': 'Terms of Service', '與': 'and', '隱私權政策': 'Privacy Policy',
+  '，並了解本服務不容許任何令人反感的內容或騷擾行為。': ', and understand that objectionable content and harassment are not tolerated.',
+  '登入': 'Log in', '註冊': 'Sign up', '建立帳號': 'Create account', '密碼': 'Password',
+  '請先閱讀並同意服務條款與隱私權政策': 'Please read and accept the Terms of Service and Privacy Policy first',
+  '你的資料，存在你自己的伺服器上。': 'Your data lives on your own server.',
+  // 側欄
+  '個人設定': 'Profile', '連線狀態': 'Connection', '聊天': 'Chats', '人脈': 'People', '設定': 'Settings',
+  '切換深色/淺色': 'Toggle dark/light', '切換介面風格（清爽／霓光／紙本）': 'Switch style (Clean / Neon / Paper)', '風格': 'Style',
+  '淺色': 'Light', '深色': 'Dark',
+  // 首頁
+  '夜深了': 'Up late', '早安': 'Good morning', '午安': 'Good afternoon', '下午好': 'Good afternoon', '晚安': 'Good evening',
+  '{0} 位朋友現在在線上': '{0} friends online now', '你的對話，只存在你自己的伺服器。': 'Your conversations live only on your own server.',
+  '人脈網絡': 'People map', '從圈子、專案、交友圈找人': 'Find people by circles, projects and groups',
+  '建立圈子': 'New circle', '把人分進不同的生活圈': 'Sort people into circles', '加好友': 'Add friend',
+  '用 ID 搜尋新朋友': 'Find new friends by ID', '只有你看得到的空間': 'A space only you can see',
+  '小技巧：拖曳檔案即可傳送・Ctrl+V 貼上圖片・雙擊訊息按愛心': 'Tips: drag files to send · Ctrl+V to paste images · double-click a message to like it',
+  '搜尋聊天室或訊息': 'Search chats or messages', '建立群組': 'New group',
+  '{0} 正在輸入…': '{0} is typing…', '正在輸入…': 'typing…', '{0} 正在輸入': '{0} is typing', '對方正在輸入': 'typing',
+  '記下想法、存放檔案與連結': 'Jot down ideas, keep files and links', '聊天室': 'Chats', '找不到結果': 'No results',
+  '這個篩選下沒有聊天': 'No chats in this filter', '還沒有聊天，去「人脈」找朋友聊聊吧！': 'No chats yet. Find friends in People!',
+  '取消釘選': 'Unpin', '釘選聊天室': 'Pin chat', '開啟通知': 'Unmute', '關閉通知': 'Mute', '標為已讀': 'Mark as read',
+  '已將 {0} 加為好友': 'Added {0} as a friend',
+  // 個人設定
+  '分享你的心情…': 'Share how you feel…', '頭像已更新': 'Profile photo updated', '更換頭像': 'Change photo',
+  '點擊頭像即可更換': 'Tap your photo to change it', '狀態消息': 'Status message', '儲存個人資料': 'Save profile',
+  '外觀': 'Appearance', '介面風格': 'Style', '主題': 'Theme', '跟隨系統': 'System', '配色': 'Accent', '字體大小': 'Text size',
+  '小': 'S', '中': 'M', '大': 'L', '按 Enter 送出': 'Press Enter to send', '關閉後使用 Ctrl/⌘ + Enter 送出': 'When off, use Ctrl/⌘ + Enter to send',
+  '帳號': 'Account', '變更密碼': 'Change password', ' 登出': ' Log out', '刪除帳號': 'Delete account', '永久刪除所有資料': 'Permanently delete all your data',
+  '{0} · 自架伺服器 · {1}': '{0} · Self-hosted · {1}', '目前密碼': 'Current password', '新密碼': 'New password', '密碼已變更': 'Password changed',
+  '語言 Language': 'Language', '跟隨裝置': 'Device default',
+  // 群組
+  '搜尋好友': 'Search friends', '沒有符合的好友': 'No matching friends', '沒有可以加入的好友，請先加好友': 'No friends to add yet. Add some friends first.',
+  '例如：週末登山團': 'e.g. Weekend hikers', '群組名稱': 'Group name', '邀請成員': 'Invite members',
+  // 聊天室
+  '找不到這則訊息': 'Message not found', '↓ 新訊息': '↓ New messages', '語音通話': 'Voice call', '視訊通話': 'Video call',
+  '搜尋訊息': 'Search messages', '聊天室資訊': 'Chat info', '放開以傳送檔案': 'Drop to send files', '取消置頂': 'Unpin',
+  '向上捲動載入更多': 'Scroll up to load more', '這是只屬於你的空間。\n可以存放筆記、連結、照片和檔案。': 'This space is just for you.\nKeep notes, links, photos and files here.',
+  '還沒有訊息，打聲招呼吧。': 'No messages yet. Say hi!', '此訊息已被管理員移除': 'This message was removed by an admin',
+  '你已收回訊息': 'You unsent a message', '對方已收回訊息': 'This message was unsent', '點一下顯示': 'Tap to show',
+  '已封鎖使用者的訊息・點一下顯示': 'Message from a blocked user · tap to show', ' · 點擊下載': ' · tap to download', '(已編輯)': '(edited)',
+  '已讀 {0}': 'Read by {0}', '已讀': 'Read', '已傳送': 'Sent', '表情反應': 'React', '回覆': 'Reply',
+  '複製位置': 'Copy location', '轉傳': 'Forward', '置頂訊息': 'Pin message', '加入我的貼圖': 'Add to my stickers', '做成貼圖': 'Make a sticker',
+  '收回': 'Unsend', '要收回這則訊息嗎？所有人都將看不到內容。': 'Unsend this message? No one will be able to see it.', '檢舉': 'Report',
+  '封鎖 {0}': 'Block {0}', '移除訊息（管理員）': 'Remove message (admin)',
+  '以管理員身分移除這則訊息？所有人都會看到「此訊息已被管理員移除」。': 'Remove this message as an admin? Everyone will see “This message was removed by an admin”.',
+  '已移除': 'Removed', '已轉傳到「{0}」': 'Forwarded to “{0}”', '轉傳到…': 'Forward to…', '編輯訊息': 'Edit message', '回覆 {0}': 'Replying to {0}',
+  '對方已刪除帳號，無法再傳送訊息': 'This account was deleted. You can no longer send messages.', '你已封鎖這位使用者': 'You blocked this user',
+  '已解除封鎖': 'Unblocked', '解除封鎖': 'Unblock', '輸入訊息': 'Message', '照片、影片或檔案': 'Photo, video or file', '分享位置': 'Share location',
+  '傳送檔案或位置': 'Send a file or location', '表情與貼圖': 'Emoji & stickers', '錄製語音': 'Record voice', '表情符號': 'Emoji',
+  '「{0}」超過 {1}MB 上限': '“{0}” is over the {1} MB limit', '上傳中 {0}…': 'Uploading {0}…', '上傳中 {0}… {1}%': 'Uploading {0}… {1}%',
+  '瀏覽器不支援錄音（需 HTTPS）': 'This browser can’t record audio (HTTPS required)', '無法使用麥克風': 'Can’t use the microphone',
+  '錄音中…': 'Recording…', '在此聊天室中搜尋…': 'Search in this chat…', '沒有符合的訊息': 'No matching messages',
+  // 聊天室資訊
+  '更換群組圖片': 'Change group photo', '已釘選': 'Pinned', '釘選': 'Pin', '已靜音': 'Muted', '通知': 'Notifications', '人脈卡': 'Contact card',
+  '成員 {0}': 'Members {0}', '照片・影片': 'Photos · Videos', '檔案・語音': 'Files · Voice', '確定要退出「{0}」嗎？': 'Leave “{0}”?',
+  '退出群組': 'Leave group', '尚無照片或影片': 'No photos or videos yet', '尚無檔案': 'No files yet', '變更群組名稱': 'Rename group',
+  '此帳號已被停權，如有疑問請聯絡管理員': 'This account has been suspended. Contact the admin if you have questions.',
+  '收到新的檢舉，請到管理後台處理': 'New report received. Review it in the admin console.',
+
+  // ── 人脈（people.js）
+  '人際關係': 'Relationships', '人際': 'Relations', '人': 'R', '家人、同事、同學、鄰居': 'Family, coworkers, classmates, neighbors',
+  '交友圈': 'Social', '交友': 'Social', '友': 'S', '興趣社團、運動夥伴、朋友圈': 'Clubs, sports buddies, friend groups',
+  '專案': 'Projects', '案': 'P', '工作專案、活動籌備、短期任務': 'Work projects, event planning, short-term tasks', '圈': 'C',
+  '家人': 'Family', '同事': 'Coworkers', '好朋友': 'Close friends',
+  '本名': 'Real name', '公司': 'Company', '認識於': 'Met at', '圈子：{0}': 'Circle: {0}', '群組：{0}': 'Group: {0}',
+  '{0}（{1}・{2} 人）': '{0} ({1} · {2} people)', '新增圈子': 'New circle', '只顯示「{0}」': 'Show only “{0}”',
+  '名字、公司、#標籤、圈子、在哪認識…': 'Name, company, #tag, circle, where you met…', '人脈網絡圖': 'People map',
+  '符合「{0}」・{1} 人': 'Matches for “{0}” · {1}', '你的人脈中沒有符合的人。\n': 'No one in your network matches.\n',
+  '星號聯絡人・{0}': 'Starred · {0}', '還沒有{0}圈子': 'No {0} circles yet', '＋ 建立圈子': '+ New circle',
+  '未分類・{0}': 'Not in a circle · {0}', '點開人脈卡即可分到圈子': 'Open a contact card to add them to circles',
+  '還沒有任何人脈。\n': 'Your network is empty.\n', '加第一位好友': 'Add your first friend', '{0}・{1} 人': '{0} · {1} people',
+  '開啟圈子群組': 'Open circle group', '建立圈子群組': 'Create circle group', '還沒有成員': 'No members yet', '加入成員': 'Add members',
+  '認識於 {0}': 'Met at {0}', '也在其他圈子': 'Also in other circles', '編輯圈子與成員': 'Edit circle & members',
+  '建立圈子群組聊天': 'Create a group chat for this circle', '在網絡圖中檢視': 'View in people map', '刪除圈子': 'Delete circle',
+  '刪除「{0}」？成員和聊天都不會被刪除。': 'Delete “{0}”? Members and chats won’t be deleted.', '先加入成員再建立群組': 'Add members before creating a group',
+  '例如：大學同學、羽球社、Q3 官網改版': 'e.g. College friends, Badminton club, Q3 website redesign', '新圈子': 'New circle', '編輯圈子': 'Edit circle',
+  '成員（同一個人可以同時在很多圈子）': 'Members (one person can be in many circles)', '「{0}」已更新': '“{0}” updated', '「{0}」已建立': '“{0}” created',
+  '這個帳號已被刪除': 'This account has been deleted', '例如：台大資工、ABC 設計': 'e.g. NTU CS, ABC Design', '例如：2023 京都旅行': 'e.g. Kyoto trip 2023',
+  '#攝影 #咖啡 #前端': '#photography #coffee #frontend', '生日、喜好、上次聊到的事…（只有你看得到）': 'Birthday, likes, what you talked about last… (only you can see this)',
+  '星號': 'Star', '＋ 新圈子': '+ New circle', '本名 {0}・': 'Real name {0} · ', '所屬圈子': 'Circles', '點一下加入／移出': 'Tap to add / remove',
+  '共同群組・{0}': 'Groups in common · {0}', '只有你看得到，也能用來搜尋': 'Only you can see this, and it’s searchable', '暱稱': 'Nickname',
+  '公司／學校': 'Company / school', '在哪認識': 'Where you met', '標籤': 'Tags', '封鎖': 'Block', '刪除好友': 'Remove friend',
+  '把 {0} 從好友中移除？': 'Remove {0} from your friends?', '人脈卡已儲存': 'Contact card saved', '輸入對方的 ID 或名稱': 'Enter their ID or name',
+  '找不到使用者': 'User not found', '{0}・{1}人': '{0} · {1}', '在網絡中找人…': 'Find someone in your network…',
+  '{0} 人・{1} 個圈子': '{0} people · {1} circles', '顯示同在某個群組的人之間的連線': 'Show links between people who share a group',
+  '┄ 共同群組': '┄ Shared groups', '放大': 'Zoom in', '縮小': 'Zoom out', '全部顯示': 'Fit all', '重新排列': 'Re-arrange',
+  '點人看人脈卡・點圈子聚焦・雙擊開聊・拖曳移動・滾輪縮放': 'Tap a person for their card · tap a circle to focus · double-click to chat · drag to move · scroll to zoom',
+  '你的人脈網絡還是一顆種子': 'Your network is still a seed', '加好友、建立圈子，網絡就會長出來。': 'Add friends and create circles to grow it.',
+
+  // ── 通話（calls.js）
+  '麥克風和相機': 'microphone and camera', '麥克風': 'microphone', '相機': 'camera',
+  '這個瀏覽器不支援通話，請改用最新版的 Safari 或 Chrome（網址必須是 https）': 'This browser doesn’t support calls. Use the latest Safari or Chrome (the site must be https).',
+  '沒有{0}權限。請到手機或瀏覽器的設定允許 Lian 使用{0}，再試一次': 'No {0} permission. Allow Lian to use the {0} in your phone or browser settings, then try again.',
+  '找不到{0}': 'No {0} found', '{0}正被其他 App 使用中': 'The {0} is being used by another app', '無法使用{0}：{1}': 'Can’t use the {0}: {1}',
+  '你已經在通話中': 'You’re already in a call', '通話中斷了': 'The call dropped',
+  '連不上對方，可能是網路限制。管理員設定通話轉接（TURN）後就能改善': 'Couldn’t reach them, possibly due to network restrictions. The admin can fix this by setting up a TURN relay.',
+  '視訊來電': 'Incoming video call', '語音來電': 'Incoming voice call', '已在其他裝置接聽': 'Answered on another device',
+  '對方已拒接': 'Call declined', '對方忙線中': 'They’re on another call', '對方沒有接聽': 'No answer', '通話失敗': 'Call failed',
+  '無法切換鏡頭': 'Can’t switch camera', '通話': 'Call', '網路不穩…{0}': 'Weak connection… {0}', '視訊': 'Video', '語音': 'Voice',
+  '{0}通話撥號中…': (k) => `Calling (${k.toLowerCase()})…`, '{0}來電': (k) => `Incoming ${k.toLowerCase()} call`, '連線中…': 'Connecting…',
+  '拒接': 'Decline', '接聽': 'Answer', '靜音': 'Mute', '取消靜音': 'Unmute', '關鏡頭': 'Camera off', '開鏡頭': 'Camera on', '翻轉': 'Flip',
+  '掛斷': 'Hang up', '{0}通話': '{0} call', '{0}通話 {1}': '{0} call {1}', '對方未接聽': 'No answer', '已取消': 'Cancelled', '已拒接': 'Declined',
+  '未接{0}來電': (k) => `Missed ${k.toLowerCase()} call`, '回撥': 'Call back',
+
+  // ── 貼圖（stickers.js）
+  '方形': 'Square', '圓角': 'Rounded', '圓形': 'Circle', '已經在你的貼圖裡了': 'Already in your stickers', '已加入我的貼圖': 'Added to my stickers',
+  '要從「我的貼圖」刪除這張貼圖嗎？已經傳出去的不受影響。': 'Delete this sticker from My stickers? Ones you already sent won’t be affected.',
+  '我的貼圖': 'My stickers', '用照片做貼圖': 'Make a sticker from a photo', '照片做貼圖': 'Photo sticker',
+  '拍照或選一張照片，裁切後就是你自己的貼圖。': 'Take or pick a photo and crop it into your own sticker.', '表情貼圖': 'Emoji stickers',
+  '讀不到這張圖片': 'Couldn’t read this image', '這個檔案無法當成圖片開啟': 'This file can’t be opened as an image', '請選擇圖片檔': 'Please choose an image file',
+  '這張圖片無法使用': 'This image can’t be used', '縮放': 'Zoom', '貼圖產生失敗': 'Couldn’t create the sticker',
+  '已存進我的貼圖並傳送': 'Saved to my stickers and sent', '已存進我的貼圖': 'Saved to my stickers',
+  '拖曳移動照片，用滑桿或雙指縮放': 'Drag to move the photo, use the slider or pinch to zoom', '形狀': 'Shape', '加白邊': 'White border',
+  ' 換一張照片': ' Choose another photo', '只儲存': 'Save only', '儲存貼圖': 'Save sticker', '儲存並傳送': 'Save & send',
+
+  // ── 位置（location.js）
+  '分享的位置': 'Shared location', '在地圖中開啟': 'Open in Maps', '・誤差約 {0}': ' · ±{0}', '{0}・誤差約 {1}': '{0} · ±{1}', '{0} 公尺': '{0} m', '{0} 公里': '{0} km',
+  'Google 地圖': 'Google Maps', 'Apple 地圖': 'Apple Maps', '已複製位置': 'Location copied', '這個裝置不支援定位': 'This device doesn’t support location',
+  '沒有定位權限。請到手機的「設定」允許 Lian（或瀏覽器）使用位置，再試一次。': 'No location permission. Allow Lian (or your browser) to use location in Settings, then try again.',
+  '定位逾時，請到戶外或開啟 Wi-Fi 後再試一次。': 'Location timed out. Go outdoors or turn on Wi-Fi and try again.',
+  '目前無法取得位置，請稍後再試。': 'Can’t get your location right now. Please try again later.', '正在取得你的位置…': 'Getting your location…',
+  '地點名稱（選填），例如：公司樓下的咖啡店': 'Place name (optional), e.g. the café downstairs', '地點名稱': 'Place name',
+  '只會傳送這一次的位置，不會持續追蹤。': 'Only your current location is sent once. You won’t be tracked.', '傳送位置': 'Send location',
+  '還沒取得位置': 'No location yet', '已取得位置': 'Location found',
+
+  // ── 推播（push.js、native.js）
+  '推播需要 HTTPS 連線（或 localhost）。請照 DEPLOY.md 設定 Cloudflare Tunnel 或反向代理。': 'Push notifications need HTTPS (or localhost). Set up Cloudflare Tunnel or a reverse proxy as described in DEPLOY.md.',
+  'iPhone／iPad 請先在 Safari 按「分享 → 加入主畫面」，再從主畫面打開 Lian 開啟推播（需 iOS 16.4 以上）。': 'On iPhone/iPad, tap Share → Add to Home Screen in Safari, then open Lian from the Home Screen to enable notifications (iOS 16.4+).',
+  '這個瀏覽器不支援推播通知。': 'This browser doesn’t support push notifications.',
+  '通知權限被拒絕，請到瀏覽器（或系統）設定裡允許 Lian 通知': 'Notification permission was denied. Allow Lian notifications in your browser (or system) settings.',
+  '開啟推播失敗：{0}': 'Couldn’t turn on notifications: {0}', '{0}\n失敗：{1}': '{0}\nFailed: {1}',
+  '已送出測試通知到 {0}／{1} 台裝置': 'Test notification sent to {0} of {1} devices', '送出失敗，請重新開啟推播再試一次': 'Sending failed. Turn notifications off and on again, then retry.',
+  '推播通知': 'Push notifications', '新訊息通知': 'New message notifications', '關掉網頁也收得到': 'Even when the page is closed',
+  '目前無法使用，原因見下方': 'Not available right now — see below', 'App 關閉或手機鎖定時，新訊息會跳通知': 'Get notified of new messages when the app is closed or your phone is locked',
+  '手機鎖定、瀏覽器關閉時，新訊息也會跳通知': 'Get notified of new messages even when your phone is locked or the browser is closed',
+  '推播已開啟': 'Notifications on', '通知顯示訊息內容': 'Show message content', '關閉後只顯示「你有一則新訊息」，適合重視隱私': 'When off, notifications only say “You have a new message” — better for privacy',
+  '提示音': 'Sound', 'App 開著時收到新訊息播放音效，點下方選擇並試聽': 'Plays when a message arrives while the app is open. Tap one below to choose and preview.',
+  '手機鎖定或 App 關閉時跳出的通知，聲音由手機系統決定（可到手機的「設定 → 通知」調整）。': 'When your phone is locked or the app is closed, the sound is set by your phone (Settings → Notifications).',
+  '傳送測試通知': 'Send test notification', '你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。': 'You blocked notifications earlier. Use the site settings next to the address bar to allow them.',
+  '註冊推播失敗': 'Couldn’t register for notifications', '這個 App 版本不支援推播，請更新 App': 'This app version doesn’t support notifications. Please update the app.',
+  '伺服器尚未設定 Apple 推播，請管理員參考 mobile/README.md': 'The server hasn’t set up Apple push yet. Admin: see mobile/README.md.',
+  '通知權限被關閉了，請到 iPhone「設定 → 通知 → Lian」開啟': 'Notifications are off. Turn them on in iPhone Settings → Notifications → Lian.',
+  '等候 Apple 推播服務逾時': 'Timed out waiting for Apple push', '你有一則新訊息': 'You have a new message',
+  // 提示音
+  '叮': 'Ding', '叮咚': 'Chime', '水滴': 'Drop', '木琴': 'Marimba', '鐘聲': 'Bell', '啵': 'Pop',
+
+  // ── 安全、檢舉、管理（safety.js）
+  '騷擾或霸凌': 'Harassment or bullying', '垃圾訊息或詐騙': 'Spam or scam', '不當或色情內容': 'Inappropriate or sexual content', '仇恨言論': 'Hate speech',
+  '暴力或危險行為': 'Violence or dangerous behavior', '冒充他人': 'Impersonation',
+  '封鎖 {0}？\n對方將無法傳一對一訊息給你，你也不會收到對方的通知。對方不會知道被你封鎖。': 'Block {0}?\nThey won’t be able to message you directly and you won’t get their notifications. They won’t be told.',
+  '已封鎖 {0}': 'Blocked {0}', '你沒有封鎖任何人': 'You haven’t blocked anyone', '封鎖名單': 'Blocked users', '補充說明（選填）': 'Additional details (optional)',
+  '檢舉訊息': 'Report message', '檢舉 {0}': 'Report {0}', '這則訊息和前後幾則對話會一起傳給管理員審查。對方不會知道是誰檢舉的。': 'This message and a few around it will be sent to the admin for review. They won’t know who reported them.',
+  '對方的個人資料會一起傳給管理員審查。對方不會知道是誰檢舉的。': 'Their profile will be sent to the admin for review. They won’t know who reported them.',
+  '同時封鎖 {0}': 'Also block {0}', '送出檢舉': 'Submit report', '請選擇檢舉原因': 'Please choose a reason',
+  '已送出檢舉，管理員會在 24 小時內處理，謝謝你': 'Report sent. The admin will review it within 24 hours. Thank you.',
+  '輸入密碼確認': 'Enter your password to confirm', '輸入「刪除」': 'Type “delete”', '永久刪除帳號': 'Delete account permanently',
+  '這個動作無法復原。': 'This can’t be undone.', '你的個人資料、頭像會被刪除': 'Your profile and photo will be deleted',
+  '你傳過的所有訊息、照片、檔案會從所有聊天室移除': 'All messages, photos and files you sent will be removed from every chat',
+  '好友、圈子、人脈筆記和推播設定會全部刪除': 'Friends, circles, contact notes and notification settings will all be deleted',
+  '你會退出所有群組': 'You’ll leave all groups', '永久刪除': 'Delete permanently', '請在確認欄輸入「刪除」': 'Type “delete” in the confirmation box',
+  '帳號已刪除，謝謝你使用': 'Account deleted. Thanks for using Lian.', '隱私與安全': 'Privacy & safety', '{0} 人': '{0} people',
+  '關於與支援': 'About & support', '聯絡管理員': 'Contact the admin', '營運者：{0}': 'Operator: {0}', '管理後台': 'Admin console',
+  '總覽': 'Overview', '重新整理': 'Refresh', '待處理檢舉': 'Open reports', '請在 24 小時內處理': 'Handle within 24 hours', '目前沒有': 'None right now',
+  '{0} 人在線上 · 7 天內活躍 {1}': '{0} online · {1} active in 7 days', '24 小時內 {0}': '{0} in 24 h', '檔案空間': 'File storage', '資料庫': 'Database',
+  '停權帳號': 'Suspended accounts', '上架提醒': 'App store requirements',
+  'App Store 與 Google Play 要求有使用者產生內容的 App：提供檢舉與封鎖、在 24 小時內處理檢舉、移除違規內容並停權違規者。這些都可以在這裡完成。': 'App Store and Google Play require apps with user-generated content to offer reporting and blocking, handle reports within 24 hours, remove violating content and suspend offenders. You can do all of that here.',
+  '待處理': 'Open', '已處理': 'Resolved', '已駁回': 'Dismissed', '訊息仍在': 'message still there', '已被收回': 'unsent', '已由管理員移除': 'removed by admin',
+  '已不存在': 'no longer exists', '檢舉人：{0}': 'Reported by: {0}', ' @{0} · 已停權': ' @{0} · suspended', '被檢舉的訊息：{0}': 'Reported message: {0}',
+  '檢舉使用者': 'User report', '已移除訊息': 'Message removed', '移除訊息': 'Remove message',
+  '停權 {0}？對方會立即被登出，且無法再登入。': 'Suspend {0}? They’ll be logged out right away and can’t log in again.', '已停權': 'Suspended', '駁回': 'Dismiss',
+  '已標記為處理完成': 'Marked as resolved', '標記已處理': 'Mark resolved', '已處理・{0}': 'Resolved · {0}', '已駁回・{0}': 'Dismissed · {0}', '重新開啟': 'Reopen',
+  '沒有待處理的檢舉': 'No open reports', '沒有紀錄': 'Nothing here', '搜尋 ID 或名稱': 'Search ID or name',
+  '@{0} · {1} 則訊息 · {2} 次被檢舉 · 加入 {3}': '@{0} · {1} messages · reported {2} times · joined {3}', '解除停權': 'Unsuspend', '已解除停權': 'Unsuspended', '停權': 'Suspend',
+  '停權 {0}？對方會立即被登出。': 'Suspend {0}? They’ll be logged out right away.', '取消管理員': 'Remove admin', '設為管理員': 'Make admin',
+  '取消 {0} 的管理員身分？': 'Remove admin rights from {0}?', '把 {0} 設為管理員？對方將能看到所有檢舉並停權使用者。': 'Make {0} an admin? They’ll see all reports and can suspend users.',
+  '留空表示不需要邀請碼': 'Leave empty to allow sign-up without a code', '顯示在隱私權政策與服務條款': 'Shown in the Privacy Policy and Terms',
+  'support@example.com（上架必填）': 'support@example.com (required for app stores)', '一行一個，或用逗號分隔。訊息中的這些字詞會被替換成＊': 'One per line or comma-separated. These words are replaced with ＊ in messages.',
+  '開放註冊': 'Open sign-up', '關閉後只有現有使用者能登入': 'When off, only existing users can log in', '營運資訊': 'Operator info', '營運者名稱': 'Operator name',
+  '聯絡信箱': 'Contact email', '預覽隱私權政策': 'Preview Privacy Policy', '預覽服務條款': 'Preview Terms', '不當字詞過濾': 'Word filter',
+  '設定已儲存': 'Settings saved', '儲存設定': 'Save settings',
+
+  // ── 伺服器回傳的錯誤
+  '需要管理員權限': 'Admin rights required', '找不到聊天室': 'Chat not found', '內容過大': 'Content too large', 'JSON 格式錯誤': 'Invalid JSON',
+  '此伺服器已關閉註冊': 'Sign-up is closed on this server', '邀請碼錯誤': 'Wrong invite code', 'ID 需為 3–20 個英數字、底線或點': 'ID must be 3–20 letters, numbers, underscores or dots',
+  '密碼至少需要 6 個字元': 'Password must be at least 6 characters', '此 ID 已被使用': 'This ID is taken', '帳號或密碼錯誤': 'Wrong ID or password',
+  '名稱不可空白': 'Name can’t be empty', '無效的頭像': 'Invalid photo', '舊密碼錯誤': 'Current password is wrong', '新密碼至少需要 6 個字元': 'New password must be at least 6 characters',
+  '無效的使用者': 'Invalid user', '無法與此使用者開始聊天': 'Can’t start a chat with this user', '請輸入群組名稱': 'Enter a group name', '未知的聊天室類型': 'Unknown chat type',
+  '無效的圖片': 'Invalid image', '無效的訊息': 'Invalid message', '只有群組可以邀請成員': 'Only groups can invite members', '只能退出群組': 'You can only leave groups',
+  '找不到圈子': 'Circle not found', '請輸入圈子名稱': 'Enter a circle name', '今天的檢舉次數已達上限，請稍後再試': 'You’ve reached today’s report limit. Try again later.',
+  '不能檢舉自己的訊息': 'You can’t report your own message', '一對一聊天': 'Direct chat', '已刪除': 'Deleted', '密碼錯誤': 'Wrong password',
+  '你是唯一的管理員，請先在管理後台指派另一位管理員': 'You’re the only admin. Make someone else an admin first.', '無效的狀態': 'Invalid status', '找不到檢舉': 'Report not found',
+  '不能停權自己': 'You can’t suspend yourself', '請先取消對方的管理員身分': 'Remove their admin rights first', '至少要保留一位管理員': 'There must be at least one admin',
+  '已停權的帳號不能成為管理員': 'Suspended accounts can’t be admins', '找不到訊息（可能已被刪除）': 'Message not found (it may have been deleted)', '聯絡信箱格式錯誤': 'Invalid contact email',
+  '不支援的推播服務': 'Unsupported push service', '推播金鑰格式錯誤': 'Invalid push key', '伺服器尚未設定 Apple 推播（APNs），請管理員參考 mobile/README.md': 'The server hasn’t set up Apple push (APNs). Admin: see mobile/README.md.',
+  '推播 token 格式錯誤': 'Invalid push token', '這個帳號還沒有開啟推播的裝置': 'No devices have notifications turned on for this account yet',
+  '貼圖必須是圖片': 'Stickers must be images', '找不到這張圖片': 'Image not found', '貼圖最多 {0} 張，請先刪掉一些': 'You can have up to {0} stickers. Delete some first.',
+  '找不到這張貼圖': 'Sticker not found', '檔案超過 {0}MB 上限': 'File is over the {0} MB limit', '檔案過大': 'File too large', '上傳中斷': 'Upload interrupted',
+  '請先登入': 'Please log in', '找不到此 API': 'API not found', '伺服器錯誤': 'Server error', '對方已刪除帳號，無法傳送訊息': 'This account was deleted. Messages can’t be sent.',
+  '你已封鎖對方，解除封鎖後才能傳送訊息': 'You blocked this user. Unblock them to send messages.', '目前無法傳送訊息給對方': 'You can’t message this user right now',
+  '目前只支援一對一通話': 'Only one-to-one calls are supported for now', '對方已刪除帳號，無法通話': 'This account was deleted. You can’t call them.',
+  '目前無法撥打給對方': 'You can’t call this user right now', '操作失敗': 'Something went wrong',
+  // 伺服器寫進聊天室的系統訊息
+  '{0} 建立了群組「{1}」': '{0} created the group “{1}”', '{0} 將群組名稱改為「{1}」': '{0} renamed the group to “{1}”', '{0} 置頂了一則訊息': '{0} pinned a message',
+  '{0} 邀請了 {1} 加入群組': '{0} added {1} to the group', '{0} 已退出群組': '{0} left the group', '{0} 已刪除帳號並離開群組': '{0} deleted their account and left the group',
+};
+
+const I18N = { exact: new Map(), patterns: [], cache: new Map() };
+for (const [k, v] of Object.entries(EN)) {
+  if (!/\{\d\}/.test(k)) { I18N.exact.set(k, v); continue; }
+  const order = [];
+  const src = k.split(/(\{\d\})/).map((part) => {
+    const m = /^\{(\d)\}$/.exec(part);
+    if (!m) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const i = Number(m[1]);
+    if (order.includes(i)) return '\\' + (order.indexOf(i) + 1);
+    order.push(i); return '([\\s\\S]*?)';
+  }).join('');
+  // 固定文字越長越先比對，避免「{0} 人」搶走「{0} 人・{1} 個圈子」
+  I18N.patterns.push({ re: new RegExp('^' + src + '$'), order, v, weight: k.replace(/\{\d\}/g, '').length });
+}
+I18N.patterns.sort((a, b) => b.weight - a.weight);
+const HAS_CJK = /[　-〿㐀-鿿＀-￯]/;
+
+// 翻譯一段介面文字；沒有對應的英文就原樣傳回
+function t(s) {
+  if (LANG !== 'en' || typeof s !== 'string' || !HAS_CJK.test(s)) return s;
+  if (I18N.exact.has(s)) return I18N.exact.get(s);
+  if (I18N.cache.has(s)) return I18N.cache.get(s);
+  let out = s;
+  for (const p of I18N.patterns) {
+    const m = p.re.exec(s);
+    if (!m) continue;
+    const args = [];
+    p.order.forEach((idx, gi) => { args[idx] = t(m[gi + 1]); });
+    out = typeof p.v === 'function' ? p.v(...args) : p.v.replace(/\{(\d)\}/g, (_, i) => args[i] ?? '');
+    break;
+  }
+  if (I18N.cache.size > 3000) I18N.cache.clear();
+  I18N.cache.set(s, out);
+  return out;
+}
