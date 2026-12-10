@@ -95,6 +95,7 @@ function hangUp() {
 }
 
 async function createPeer(c) {
+  nativeCallStart(c);   // 原生 App：一接通就切成通話音訊（語音預設聽筒）
   const pc = c.pc = new RTCPeerConnection({ iceServers: await iceConfig() });
   c.local.getTracks().forEach((t) => pc.addTrack(t, c.local));
   c.remote = new MediaStream();
@@ -133,7 +134,7 @@ function onCallActive(c) {
   clearInterval(c.statsTimer);
   setTimeout(() => sampleCallStats(c), 4000);
   c.statsTimer = setInterval(() => sampleCallStats(c), 15000);
-  detectOutputs(c);
+  if (nativeCall()) nativeCallStart(c); else detectOutputs(c);
 }
 const candType = (line) => (/ typ (\w+)/.exec(line || '') || [])[1] || '?';
 // 連線失敗：告訴伺服器卡在哪裡（記在 NAS 日誌），方便判斷是網路擋住還是程式問題
@@ -231,6 +232,7 @@ function endCallLocal() {
   if (!c) return;
   CALL.cur = null;
   clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
+  nativeCallEnd(c);
   stopTone();
   clearInterval(c.clock);
   try { c.pc?.close(); } catch { /* ignore */ }
@@ -307,6 +309,22 @@ function attachRemote() {
 function ctrlBtn(ic, label, fn, cls = '') {
   return h('button', { class: 'call-btn ' + cls, onclick: fn, 'aria-label': label }, h('span', { class: 'call-ic' }, icon(ic)), h('em', {}, label));
 }
+// ── 原生 App（iOS／Android）的通話音訊外掛 LianCall：聽筒／擴音切換、靠近臉關螢幕
+// 規格見 docs/NATIVE-CALLS.md。在一般瀏覽器裡不存在，就用下面的網頁做法。
+const nativeCall = () => (typeof NATIVE !== 'undefined' && NATIVE ? nativePlugin('LianCall') : null);
+const ROUTE_LABEL = { earpiece: '聽筒', speaker: '擴音', bluetooth: '藍牙', headphones: '耳機' };
+function nativeCallStart(c) {
+  const N = nativeCall();
+  if (!N || c.nativeStarted) return;
+  c.nativeStarted = true;
+  if (!CALL.routeListener) {
+    CALL.routeListener = true;
+    N.addListener?.('routeChange', ({ route }) => { if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
+  }
+  N.start({ video: !!c.video }).then((r) => { if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch(() => {});
+}
+function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(() => {}); }
+
 // ── 擴音／聽筒：只有瀏覽器能選擇輸出裝置時才顯示（多數手機瀏覽器不行，聲音由系統決定）
 async function detectOutputs(c) {
   const el = c.video ? c.els?.remoteV : c.els?.remoteA;
@@ -319,7 +337,13 @@ async function detectOutputs(c) {
   } catch { /* 不支援就不顯示 */ }
 }
 async function toggleSpeaker() {
-  const c = CALL.cur; if (!c?.outputs) return;
+  const c = CALL.cur; if (!c) return;
+  if (c.nativeRoute) {
+    const want = c.nativeRoute === 'speaker' ? 'earpiece' : 'speaker';
+    try { const r = await nativeCall().setRoute({ route: want }); c.nativeRoute = r?.route || want; } catch { /* 保持原狀 */ }
+    return renderCallUI();
+  }
+  if (!c.outputs) return;
   c.speaker = !c.speaker;
   const el = c.video ? c.els.remoteV : c.els.remoteA;
   try { await el.setSinkId(c.outputs[c.speaker ? 1 : 0].deviceId); } catch { c.speaker = !c.speaker; }
@@ -366,7 +390,8 @@ function renderCallUI() {
   // replaceChildren 會把 null 印成文字「null」，所以先濾掉不顯示的按鈕
   c.els.ctrls.replaceChildren(...[
     ctrlBtn(c.micOn ? 'mic' : 'micOff', c.micOn ? '靜音' : '取消靜音', toggleMic, c.micOn ? '' : 'on'),
-    c.outputs?.length > 1 ? ctrlBtn('volume', c.speaker ? '擴音' : '聽筒', toggleSpeaker, c.speaker ? 'on' : '') : null,
+    c.nativeRoute ? ctrlBtn('volume', ROUTE_LABEL[c.nativeRoute] || '擴音', toggleSpeaker, c.nativeRoute === 'speaker' ? 'on' : '')
+      : c.outputs?.length > 1 ? ctrlBtn('volume', c.speaker ? '擴音' : '聽筒', toggleSpeaker, c.speaker ? 'on' : '') : null,
     c.video ? ctrlBtn(c.camOn ? 'video' : 'videoOff', c.camOn ? '關鏡頭' : '開鏡頭', toggleCam, c.camOn ? '' : 'on') : null,
     c.video ? ctrlBtn('refresh', '翻轉', flipCam) : null,
     ctrlBtn('phoneOff', c.state === 'active' ? '掛斷' : '取消', hangUp, 'end'),

@@ -148,7 +148,7 @@ const EN = {
   '無法切換鏡頭': 'Can’t switch camera', '通話': 'Call', '網路不穩…{0}': 'Weak connection… {0}', '視訊': 'Video', '語音': 'Voice',
   '{0}通話撥號中…': (k) => `Calling (${k.toLowerCase()})…`, '{0}來電': (k) => `Incoming ${k.toLowerCase()} call`, '連線中…': 'Connecting…',
   '拒接': 'Decline', '接聽': 'Answer', '靜音': 'Mute', '取消靜音': 'Unmute', '關鏡頭': 'Camera off', '開鏡頭': 'Camera on', '翻轉': 'Flip',
-  '掛斷': 'Hang up', '擴音': 'Speaker', '聽筒': 'Earpiece', '{0}通話': '{0} call', '{0}通話 {1}': '{0} call {1}', '對方未接聽': 'No answer', '已取消': 'Cancelled', '已拒接': 'Declined',
+  '掛斷': 'Hang up', '擴音': 'Speaker', '聽筒': 'Earpiece', '藍牙': 'Bluetooth', '耳機': 'Headphones', '{0}通話': '{0} call', '{0}通話 {1}': '{0} call {1}', '對方未接聽': 'No answer', '已取消': 'Cancelled', '已拒接': 'Declined',
   '未接{0}來電': (k) => `Missed ${k.toLowerCase()} call`, '回撥': 'Call back',
 
   // ── 貼圖（stickers.js）
