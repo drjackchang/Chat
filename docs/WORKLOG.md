@@ -18,10 +18,11 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 | 4 | 上架規劃 | ✅ 已決定方向 | — |
 | 5 | 上架必備功能：刪除帳號、檢舉／封鎖、管理後台、法律頁面 | ✅ 完成 | `a25bd4e` |
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
-| 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 程式完成，待在 Mac 上建置 | 見 git log |
-| 8 | 送審上架（先用 TestFlight） | ⏳ 尚未開始 | — |
+| 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 完成，Mac mini 上建置 | `6a91311` |
+| 8 | 送審上架（先用 TestFlight） | 🟡 TestFlight 內部測試中（Build 2），尚未送審 App Store | `3b829fc` |
 | 9 | 介面改成「清爽現代風」 | ✅ 完成 | `8620562` |
 | 10 | 三種風格一鍵切換（清爽／霓光／紙本）、改名 Lian、霓光鏈 Icon | ✅ 完成 | 見 git log |
+| 11 | iOS 原生通話外掛 LianCall（聽筒／擴音、距離感測器） | ✅ 完成，真機測試通過 | `3b829fc` |
 
 ---
 
@@ -161,6 +162,29 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - 還沒做：iPhone 全螢幕響鈴（CallKit）、群組通話、語音通話中途開鏡頭。
 - **Android 狀態列圖示**：原本用彩色 App 圖示當小圖示，被 Android 塗成白色方塊。改用單色鏈條 `badge-96.png`（白色＋透明）。
 
+### 11. iOS 上 TestFlight、NAS 啟用 Apple 推播、原生通話外掛（2026-12-10，Mac mini）
+- **iOS 建置**：`lian.config.json` 的 `serverUrl` 改成正式網址；Xcode 專案寫入簽署 Team（Debug／Release）；`mobile/.gitignore` 忽略 `build/`（xcarchive）。
+- **TestFlight**：
+  - App Store Connect 建立 App「Lian」（Bundle ID `com.drjackchang.lian`，SKU `lian-ios`，主要語言繁體中文）。
+  - 用 `xcodebuild archive` ＋ `-exportArchive`（`method: app-store-connect`、`destination: upload`、`-allowProvisioningUpdates`）直接上傳，不必開 Organizer。
+  - 內部測試群組「家人朋友」，開啟自動發佈新 Build。
+  - 已上傳：Build 1（1.0）、Build 2（1.0，含通話外掛）。每次上傳前 `CURRENT_PROJECT_VERSION` 加一。
+- **NAS 啟用 Apple 推播**：
+  - DSM 開 SSH（只在區網，port 22），Mac mini 用金鑰登入（`~/.ssh/config` 的 `lian-nas`）。
+  - 沿用 Apple Developer 既有的 Team Scoped APNs 金鑰（Sandbox & Production），`.p8` 放在 NAS 的 `data/`，compose 填 `APNS_*`、`OPERATOR_NAME`、`CONTACT_EMAIL`、`VAPID_SUBJECT`。
+  - 日誌出現「Apple 推播（APNs）已啟用：com.drjackchang.lian」。
+- **Synology SSH 踩雷**（之後透過 SSH 更新時參考）：
+  - sshd 的 StrictModes：家目錄要 755、`.ssh` 700、`authorized_keys` 600，否則金鑰登入會被拒。
+  - `scp`／SFTP 會出現「Connection closed」，改用 `ssh lian-nas 'cat > 檔案' < 本機檔案` 傳檔。
+  - `docker` 要 `sudo`，而 `sudo` 的 PATH 沒有 `/usr/local/bin`，要寫完整路徑 `/usr/local/bin/docker-compose`。
+  - NAS 上原本少了 `.dockerignore`，重建時把 `data/` 包進了映像檔；已補上並清掉舊映像。
+- **原生通話外掛 `LianCall`**（規格見 [`NATIVE-CALLS.md`](NATIVE-CALLS.md)，網頁端在 `public/calls.js`）：
+  - `mobile/ios/App/App/LianCallPlugin.swift`：`start({ video })`（語音 → 聽筒＋距離感測器，視訊 → 擴音）、`setRoute({ route })`、`end()`（關距離感測器、回到 `.playback`，可重複呼叫），事件 `routeChange`（earpiece／speaker／bluetooth／headphones）。
+  - audio session 用 `.playAndRecord` ＋ `.voiceChat`，允許藍牙；監聽 `routeChangeNotification`、中斷結束與媒體服務重置，WebRTC 改掉設定後重新套用使用者選的路徑。
+  - `CapacitorView.swift` 改用 `LianBridgeViewController`，在 `capacitorDidLoad()` 註冊外掛。
+  - Info.plist 的麥克風／相機說明加上通話用途。
+  - 真機測試（TestFlight Build 2）：語音通話從聽筒出聲、切換擴音、靠近臉熄螢幕，都正常。
+
 ---
 
 ## 三、技術架構
@@ -198,30 +222,27 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 | App 模式（模擬 Capacitor 外掛）：要權限、註冊 token、徽章、點通知開聊天室（含冷啟動）、下載、拒絕權限、一般瀏覽器不受影響 | 17 / 17 通過 |
 
 ### 還沒驗證
-- 用真的手機接收推播（iPhone 和 Android）
-- 在 Xcode 實際建置 iOS App（這次的環境沒有 Mac，Xcode 專案是由 Capacitor CLI 產生後再修改的）
-- 實際部署到 Synology NAS 和 Cloudflare Tunnel
+- 用真的手機接收推播（Android）；iPhone 的 Apple 推播與圖示未讀數（Badge 外掛原本是為 Capacitor 8 寫的）
+- 通話外掛：藍牙耳機、有線耳機、通話中被來電打斷後的路徑切換
 - 在 Mac 和 iPhone 上看明體的實際效果（測試環境沒有中文明體字型）
 
 ---
 
 ## 五、接下來
 
-### 第 2 步：在 Mac 上建置 iOS App（程式已完成，照 `mobile/README.md` 做）
-1. `cd mobile && npm install && npx cap sync ios && npx cap open ios`（需要 Node 24 以上）。
-2. 在 Xcode 選擇開發團隊，確認有 Push Notifications capability。
-3. 在 Apple Developer 建立 APNs `.p8` 金鑰，放進伺服器的 `data/`，並在 compose 檔填好 `APNS_*`。
-4. 裝到 iPhone 測試推播、徽章、點通知開啟聊天室。
-5. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 Lian）。
+### 第 2 步：iOS App（✅ 已建置、已上 TestFlight，見第 11 節）
+1. 在 iPhone 測推播：鎖定畫面通知、圖示未讀數、點通知開啟聊天室。
+2. TestFlight 每個 Build 90 天到期，到期前重新上傳（Build 號加一）。
+3. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 Lian）、CallKit 全螢幕來電。
 
 ### 第 3 步：送審上架
-1. 先在 App Store Connect 建立 App，用 TestFlight 內部測試。
+1. ✅ 已在 App Store Connect 建立 App，TestFlight 內部測試中。家人朋友要用時：加為團隊使用者，或改用外部測試（需簡易審查）。
 2. 準備截圖、說明、隱私標籤，隱私權政策網址填 `https://你的網域/privacy.html`。
 3. 提供審查用的測試帳號，並說明檢舉和封鎖的位置（規範 1.2）。
 4. 如果只想給家人朋友用，可以考慮 Apple 的「不公開發佈」。
 
 ### 上架前要先做
-- 在 compose 檔或管理後台填好 `CONTACT_EMAIL`、`OPERATOR_NAME`、`VAPID_SUBJECT`。
+- ✅ 已在 NAS 的 compose 檔填好 `CONTACT_EMAIL`、`OPERATOR_NAME`、`VAPID_SUBJECT`。
 - 架好後第一個註冊，讓自己成為管理員。
 - 備份 `data/` 資料夾，裡面的 `vapid.json` 金鑰也要一起備份。
 
