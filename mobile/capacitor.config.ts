@@ -25,7 +25,8 @@ const config: CapacitorConfig = {
   },
   plugins: {
     PushNotifications: { presentationOptions: [] }, // 前景時不跳橫幅（App 內已即時顯示）
-    Keyboard: { resize: 'native', resizeOnFullScreen: true },
+    // iOS：resize 交給 SwiftUI（App.swift 不忽略鍵盤區域）。外掛的 native 模式用整個螢幕計算，在 iPhone Duo 這類可調整視窗大小的裝置上會算錯
+    Keyboard: { resize: 'none', resizeOnFullScreen: true },
   },
 };
 export default config;
