@@ -1498,7 +1498,17 @@ route('GET', '/api/ai/sticker/:id', ({ user, params }) => {
 route('POST', '/api/admin/ai/test', async ({ user }) => {
   requireAdmin(user);
   const data = await aiFetch('/models', undefined, 10000).catch((e) => fail(400, e.message));
-  return { models: (data?.data || []).map((m) => m.id).filter(Boolean).slice(0, 100) };
+  const models = (data?.data || []).map((m) => m.id).filter(Boolean).slice(0, 100);
+  // LM Studio 沒開「即時載入」時 /v1/models 只列已載入的模型；改問它自己的 API 有哪些已下載的
+  let downloaded = [];
+  if (!models.length) {
+    try {
+      const r = await fetch(cfg.aiBaseUrl().replace(/\/v1$/, '') + '/api/v0/models', { headers: aiAuthHeaders(), signal: AbortSignal.timeout(10000) });
+      const d = await r.json();
+      downloaded = (d?.data || []).filter((m) => m.type !== 'embeddings').map((m) => m.id).filter(Boolean).slice(0, 100);
+    } catch { /* 不是 LM Studio，或版本太舊 */ }
+  }
+  return { models, downloaded };
 });
 
 const calls = new Map();      // callId → 通話狀態

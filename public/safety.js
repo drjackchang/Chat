@@ -265,9 +265,12 @@ async function adminSettings(body) {
     try {
       await api('PATCH', '/api/admin/settings', { aiBaseUrl: f.aiBaseUrl.value });
       const r = await api('POST', '/api/admin/ai/test');
-      models.replaceChildren(...r.models.map((m) => h('option', { value: m })));
-      aiNote.textContent = r.models.length ? t(`連線成功，可用的模型：${r.models.join('、')}`) : t('連線成功，但伺服器沒有載入任何模型');
-      if (!f.aiModel.value && r.models.length) f.aiModel.value = r.models.find((m) => /gemma/i.test(m)) || r.models[0];
+      const list = r.models.length ? r.models : r.downloaded || [];
+      models.replaceChildren(...list.map((m) => h('option', { value: m })));
+      aiNote.textContent = r.models.length ? t(`連線成功，可用的模型：${r.models.join('、')}`)
+        : list.length ? t(`連線成功，但模型還沒載入。已下載：${list.join('、')}。請在 LM Studio 載入模型，或到 Developer → Settings 打開「Just-in-Time Model Loading」，再按一次測試連線。`)
+          : t('連線成功，但伺服器沒有載入任何模型');
+      if (!f.aiModel.value && list.length) f.aiModel.value = list.find((m) => /gemma/i.test(m)) || list[0];
     } catch (e) { aiNote.textContent = t(e.message); }
   };
   body.replaceChildren(
