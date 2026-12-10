@@ -1650,7 +1650,7 @@ function finishCall(c, status) {
   sendToUser(c.caller, ev); sendToUser(c.callee, ev);
   const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
   // 方便從 NAS 的容器日誌判斷通話卡在哪一步：有沒有響鈴、有沒有接、有沒有連上
-  console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒`);
+  console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒｜轉送 SDP ${c.sig?.sdp || 0}、候選 ${c.sig?.ice || 0}${c.sig?.dropped.length ? '｜丟棄：' + c.sig.dropped.join('、') : ''}`);
   const missed = final === 'missed' || final === 'cancelled' || final === 'busy';
   // 聊天室留一筆通話紀錄；未接來電才推播通知，其他情況直接標為已讀
   const msg = postMessage(c.chatId, c.caller, 'call', JSON.stringify({ video: c.video, status: final, duration }), null, null, { push: missed });
@@ -1723,11 +1723,20 @@ Object.assign(wsHandlers, {
   },
   call_signal(uid, d, ws) {
     const c = callOf(uid, d);
-    if (!c || !c.answeredAt || boundWs(c, uid) !== ws) return;
+    if (!c) return;
+    const sig = (c.sig ||= { sdp: 0, ice: 0, dropped: [] });
+    const drop = (why) => { if (sig.dropped.length < 5) sig.dropped.push(why); };
+    if (!c.answeredAt) return drop('未接聽');
+    if (boundWs(c, uid) !== ws) return drop(uid === c.caller ? '撥出方連線不符' : '接聽方連線不符');
     const data = d.data;
-    if (!data || typeof data !== 'object' || JSON.stringify(data).length > 30000) return;
+    if (!data || typeof data !== 'object') return drop('格式');
+    const size = JSON.stringify(data).length;
+    if (size > 60000) return drop('太大 ' + size);
     const peer = uid === c.caller ? c.callee : c.caller;
-    sendToWs(boundWs(c, peer), { type: 'call_signal', callId: c.id, data });
+    const target = boundWs(c, peer);
+    if (!target || target.readyState !== WebSocket.OPEN) return drop('對方連線已斷');
+    if (data.sdp) sig.sdp++; else sig.ice++;
+    sendToWs(target, { type: 'call_signal', callId: c.id, data });
   },
   // 通話中網路斷線又連上：把新的連線綁回這通電話
   call_rejoin(uid, d, ws) {
