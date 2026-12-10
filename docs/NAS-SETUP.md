@@ -212,28 +212,6 @@
 
 Cloudflare 的 TURN 有免費額度，家人朋友之間的通話量通常用不完；實際額度以 Cloudflare 後台顯示為準。
 
-## AI 做貼圖（用 Mac 上的 LM Studio）
-
-貼圖選單裡的「✨ AI 做貼圖」會把文字描述交給你自己的 AI 來畫。用 Gemma 這類語言模型時，AI 會畫成向量圖（SVG），再由 App 轉成貼圖。
-
-1. **Mac 上的 LM Studio**
-   - 下載並載入 Gemma 模型。建議 `gemma-3-12b` 以上，越大畫得越好。
-   - 左側 **Developer**（開發者）→ 打開 **Start Server**。
-   - 在 **Settings** 裡打開 **Serve on Local Network**，NAS 才連得到。預設埠號是 `1234`。
-   - 記下 Mac 的區域網路 IP：系統設定 → Wi-Fi／網路 → 詳細資訊，例如 `192.168.1.20`。
-   - 建議到路由器把這個 IP 設成固定，不然 Mac 重開機後可能換 IP。
-2. **Lian 管理後台**：設定 → 管理後台 → 設定 → **AI 做貼圖**。
-   - AI 伺服器網址填 `http://192.168.1.20:1234/v1`（換成你的 Mac IP；沒寫 `/v1` 也可以，會自動補上）。
-   - 按 **測試連線**，成功會列出模型。語言模型欄選 Gemma。
-   - 按 **儲存設定**。
-3. 回到聊天室，打開貼圖選單，就會出現「✨ AI 做貼圖」。
-
-注意事項：
-- Mac 要開著、LM Studio 的伺服器要啟動，才能產生貼圖。關著的時候會顯示「連不上 AI 伺服器」。
-- 一張大約要 30 秒到 2 分鐘，看模型大小和 Mac 效能。
-- 以後如果改用會畫圖的模型（任何支援 OpenAI `/images/generations` 的伺服器），把模型名稱填在「圖片模型」欄。產生的圖會自動去背。
-- 也可以用環境變數設定：`AI_BASE_URL`、`AI_MODEL`、`AI_IMAGE_MODEL`、`AI_API_KEY`。管理後台填的值優先。
-
 ## 之後要接 iOS App 時（現在不用做）
 
 等你在 Mac 上把 App 建置好，再回來做這一步。詳細步驟在 [mobile/README.md](../mobile/README.md)。

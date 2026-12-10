@@ -217,13 +217,6 @@ const cfg = {
   inviteCode: () => getSetting('inviteCode') ?? INVITE_CODE,
   operatorName: () => getSetting('operatorName') ?? OPERATOR_NAME,
   contactEmail: () => getSetting('contactEmail') ?? CONTACT_EMAIL,
-  // 只填了主機和埠號（例如 http://192.168.1.20:1234）時自動補上 /v1，LM Studio、Ollama 的 OpenAI 相容 API 都在那裡
-  aiBaseUrl: () => {
-    const u = (getSetting('aiBaseUrl') ?? process.env.AI_BASE_URL ?? '').trim().replace(/\/+$/, '');
-    return u && /^https?:\/\/[^/]+$/i.test(u) ? u + '/v1' : u;
-  },
-  aiModel: () => (getSetting('aiModel') ?? process.env.AI_MODEL ?? '').trim(),
-  aiImageModel: () => (getSetting('aiImageModel') ?? process.env.AI_IMAGE_MODEL ?? '').trim(),
   blockedWords: () => (getSetting('blockedWords') || '').split(/[\n,，]/).map((w) => w.trim()).filter(Boolean),
 };
 
@@ -462,7 +455,6 @@ function getAppVersion() {
 route('GET', '/api/config', () => ({
   name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576,
   operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(), apns: apns.enabled, fcm: fcm.enabled,
-  aiStickers: !!(cfg.aiBaseUrl() && (cfg.aiModel() || cfg.aiImageModel())),
   version: getAppVersion(),
 }), { auth: false });
 
@@ -1016,7 +1008,6 @@ route('GET', '/api/admin/settings', ({ user }) => {
   return {
     allowRegister: cfg.allowRegister(), inviteCode: cfg.inviteCode(), operatorName: cfg.operatorName(),
     contactEmail: cfg.contactEmail(), blockedWords: getSetting('blockedWords') || '',
-    aiBaseUrl: cfg.aiBaseUrl(), aiModel: cfg.aiModel(), aiImageModel: cfg.aiImageModel(),
   };
 });
 route('PATCH', '/api/admin/settings', ({ user, body }) => {
@@ -1030,13 +1021,6 @@ route('PATCH', '/api/admin/settings', ({ user, body }) => {
     setSetting('contactEmail', e);
   }
   if (body.blockedWords !== undefined) setSetting('blockedWords', String(body.blockedWords).slice(0, 20000));
-  if (body.aiBaseUrl !== undefined) {
-    const u = String(body.aiBaseUrl).trim().slice(0, 300);
-    if (u && !/^https?:\/\/[^\s/]+/i.test(u)) fail(400, 'AI 伺服器網址要以 http:// 或 https:// 開頭');
-    setSetting('aiBaseUrl', u);
-  }
-  if (body.aiModel !== undefined) setSetting('aiModel', String(body.aiModel).trim().slice(0, 200));
-  if (body.aiImageModel !== undefined) setSetting('aiImageModel', String(body.aiImageModel).trim().slice(0, 200));
   return { ok: true };
 });
 
@@ -1439,217 +1423,6 @@ async function turnStatus() {
 }
 route('GET', '/api/ice', async () => ({ iceServers: await iceServers(), turn: !!(TURN_KEY_ID && TURN_TOKEN) }));
 
-
-// ── AI 貼圖：把文字描述交給管理員設定的 AI 伺服器（LM Studio、Ollama 等 OpenAI 相容 API）
-// 有設定「圖片模型」就請它直接產生圖片；否則請語言模型（例如 Gemma）畫一張 SVG 貼圖。
-// 產生需要一段時間（Cloudflare 的請求最多等 100 秒），所以用「建立工作 → 前端輪詢結果」的方式。
-const aiJobs = new Map();           // jobId → { userId, status, svg?, image?, error?, at }
-const aiUsage = new Map();          // userId → 最近一小時的產生時間
-const AI_PER_HOUR = 30, AI_TIMEOUT = 240e3;
-const AI_STYLES = {
-  cute: 'cute kawaii cartoon character, chunky rounded shapes, big expressive eyes',
-  flat: 'clean flat icon style, simple geometric shapes, minimal details',
-  doodle: 'playful hand-drawn doodle style, slightly wobbly thick lines',
-};
-const AI_SVG_SYSTEM = `You are an illustrator who draws chat stickers (like LINE stickers) as SVG code.
-Rules:
-- Reply with exactly one complete SVG document and nothing else: no explanation, no markdown fences.
-- Start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">.
-- Transparent background (no full-size background rectangle). One centered subject filling about 80% of the canvas.
-- Bold dark outlines (stroke-width 8-14), flat bright colors, simple shapes (circle, ellipse, rect, path, polygon). No gradients, filters or <defs>.
-- Show emotion clearly through the face and pose.
-- Only add text if the user explicitly asks for words; then use <text> with font-family="sans-serif", large bold letters with a white stroke.
-- Never use <image>, <script>, <foreignObject>, external links, fonts or CSS imports.
-- Be compact so it draws fast: at most 40 elements, integer coordinates, short paths, no comments, no ids, no <g> unless needed.
-- Draw back to front: body first, then face details, then text last.
-- Do not think out loud. Start your reply immediately with <svg.`;
-
-// 串流讀取語言模型的回覆：一邊收一邊記錄進度，讓前端看到 AI 畫到哪裡
-async function aiStreamChat(body, onProgress) {
-  const base = cfg.aiBaseUrl();
-  if (!base) throw new Error('管理員還沒設定 AI 伺服器');
-  let r;
-  try {
-    r = await fetch(base + '/chat/completions', { method: 'POST', headers: aiAuthHeaders(), body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.timeout(AI_TIMEOUT) });
-  } catch (e) {
-    if (e.name === 'TimeoutError') throw new Error('AI 伺服器太久沒有回應，請稍後再試');
-    throw new Error('連不上 AI 伺服器，請確認 LM Studio 有開啟伺服器並允許區域網路連線');
-  }
-  if (!r.ok) {
-    const text = await r.text().catch(() => '');
-    let data = null; try { data = JSON.parse(text); } catch { /* ignore */ }
-    throw new Error(`AI 伺服器回應錯誤（${r.status}）：${String(data?.error?.message || data?.error || text).slice(0, 200)}`);
-  }
-  // 伺服器不支援串流時，會直接回一整包 JSON
-  if (!/event-stream/.test(r.headers.get('content-type') || '')) {
-    const data = await r.json().catch(() => null);
-    const msg = data?.choices?.[0]?.message || {};
-    return { content: msg.content || '', reasoning: msg.reasoning_content || msg.reasoning || '' };
-  }
-  const out = { content: '', reasoning: '' };
-  const dec = new TextDecoder();
-  let buf = '';
-  try {
-    for await (const chunk of r.body) {
-      buf += dec.decode(chunk, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (payload === '[DONE]') continue;
-        let d; try { d = JSON.parse(payload); } catch { continue; }
-        const delta = d.choices?.[0]?.delta || {};
-        if (delta.content) out.content += delta.content;
-        if (delta.reasoning_content || delta.reasoning) out.reasoning += delta.reasoning_content || delta.reasoning;
-      }
-      onProgress(out);
-    }
-  } catch (e) {
-    if (e.name === 'TimeoutError' || e.name === 'AbortError') throw new Error('AI 伺服器太久沒有回應，請稍後再試');
-    throw e;
-  }
-  return out;
-}
-
-// 還沒寫完的 SVG：切到最後一個完整的標籤，補上還沒關閉的標籤，才能先畫出已完成的部分
-function partialSvg(text) {
-  const start = text.search(/<svg[\s>]/i);
-  if (start < 0) return null;
-  let s = text.slice(start);
-  const lastGt = s.lastIndexOf('>');
-  if (lastGt < 0) return null;
-  s = s.slice(0, lastGt + 1);
-  const stack = [];
-  for (const m of s.matchAll(/<(\/?)([a-zA-Z][\w:-]*)[^>]*?(\/?)>/g)) {
-    if (m[3]) continue;
-    if (m[1]) { const k = stack.lastIndexOf(m[2]); if (k >= 0) stack.length = k; } else stack.push(m[2]);
-  }
-  if (!stack.length) return s;
-  if (stack[stack.length - 1] === 'text') s = s.replace(/<text[^>]*>[^<]*$/, ''), stack.pop();
-  return s + stack.reverse().map((t) => `</${t}>`).join('');
-}
-
-function aiAuthHeaders() {
-  const key = process.env.AI_API_KEY;
-  return { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) };
-}
-async function aiFetch(pathname, body, timeout = AI_TIMEOUT) {
-  const base = cfg.aiBaseUrl();
-  if (!base) throw new Error('管理員還沒設定 AI 伺服器');
-  let r;
-  try {
-    r = await fetch(base + pathname, body === undefined ? { headers: aiAuthHeaders(), signal: AbortSignal.timeout(timeout) }
-      : { method: 'POST', headers: aiAuthHeaders(), body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
-  } catch (e) {
-    if (e.name === 'TimeoutError') throw new Error('AI 伺服器太久沒有回應，請稍後再試');
-    throw new Error('連不上 AI 伺服器，請確認 LM Studio 有開啟伺服器並允許區域網路連線');
-  }
-  const text = await r.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch { /* 不是 JSON */ }
-  if (!r.ok) throw new Error(`AI 伺服器回應錯誤（${r.status}）：${String(data?.error?.message || data?.error || text).slice(0, 200)}`);
-  return data;
-}
-
-// 只留下第一個 <svg>…</svg>，並移除任何可能執行或對外連線的東西
-function cleanSvg(raw) {
-  let s = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-  const m = /<svg[\s\S]*?<\/svg>/i.exec(s);
-  if (!m) return null;
-  s = m[0]
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|image|use|style)\b[\s\S]*?(<\/\1\s*>|\/>)/gi, '')
-    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|image|use|style)\b[^>]*>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\s(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, '')
-    .replace(/url\(\s*(['"]?)(?!#)[^)]*\)/gi, 'none')
-    .replace(/@import[^;]*;?/gi, '');
-  if (!/xmlns=/.test(s.slice(0, 300))) s = s.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-  if (!/viewBox=/i.test(s.slice(0, 400))) s = s.replace(/<svg/i, '<svg viewBox="0 0 512 512"');
-  s = s.replace(/<svg([^>]*)>/i, (all, attrs) => '<svg' + attrs.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*'|\S+)/gi, '') + ' width="512" height="512">');
-  return s.length > 200000 ? null : s;
-}
-
-async function runAiJob(job, prompt, style) {
-  try {
-    const desc = `${prompt}\nStyle: ${AI_STYLES[style] || AI_STYLES.cute}.`;
-    if (cfg.aiImageModel()) {
-      // 圖片模型：伺服器不支援出圖（例如 LM Studio）或沒回傳圖片時，改用語言模型畫 SVG
-      try {
-        const data = await aiFetch('/images/generations', {
-          model: cfg.aiImageModel(), n: 1, size: '512x512', response_format: 'b64_json',
-          prompt: `A single chat sticker on a plain white background: ${desc} Bold outlines, flat colors, centered, no text unless asked.`,
-        });
-        const b64 = data?.data?.[0]?.b64_json;
-        if (b64 && b64.length < 15e6 && /^[A-Za-z0-9+/=\s]+$/.test(b64)) {
-          job.image = 'data:image/png;base64,' + b64;
-          job.status = 'done';
-          return;
-        }
-      } catch (e) { console.warn('AI 圖片模型失敗，改用語言模型：', e.message); }
-    }
-    const model = cfg.aiModel() || cfg.aiImageModel();
-    if (!model) throw new Error('管理員還沒設定 AI 模型');
-    let svg = null;
-    // 語言模型偶爾會畫壞，最多試兩次
-    for (let i = 0; i < 2 && !svg; i++) {
-      let lastPreview = 0;
-      const out = await aiStreamChat({
-        model, temperature: 0.7, max_tokens: 6000,
-        messages: [{ role: 'system', content: AI_SVG_SYSTEM }, { role: 'user', content: `Draw this sticker: ${desc}` }],
-      }, (o) => {
-        job.thinking = o.reasoning.length; job.chars = o.content.length;
-        // 每秒更新一次預覽
-        if (Date.now() - lastPreview > 1000) { lastPreview = Date.now(); const p = cleanSvg(partialSvg(o.content) || ''); if (p) job.partial = p; }
-      });
-      svg = cleanSvg(out.content) || cleanSvg(out.reasoning);
-    }
-    job.partial = null;
-    if (!svg) throw new Error('AI 這次沒有畫出圖，換個描述再試一次');
-    job.svg = svg;
-    job.status = 'done';
-  } catch (e) {
-    job.status = 'error'; job.error = e.message;
-  }
-}
-
-route('POST', '/api/ai/sticker', ({ user, body }) => {
-  const prompt = String(body.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-  if (!prompt) fail(400, '請輸入貼圖描述');
-  if (!cfg.aiBaseUrl() || !(cfg.aiModel() || cfg.aiImageModel())) fail(400, '管理員還沒設定 AI 伺服器');
-  for (const j of aiJobs.values()) if (j.userId === user.id && j.status === 'running') fail(429, '上一張還在產生中，請稍候');
-  const hour = (aiUsage.get(user.id) || []).filter((t) => Date.now() - t < 3600e3);
-  if (hour.length >= AI_PER_HOUR) fail(429, '這一小時產生太多次了，請稍後再試');
-  hour.push(Date.now()); aiUsage.set(user.id, hour);
-  for (const [id, j] of aiJobs) if (Date.now() - j.at > 30 * 60e3) aiJobs.delete(id);
-  const id = crypto.randomBytes(12).toString('hex');
-  const job = { userId: user.id, status: 'running', at: Date.now() };
-  aiJobs.set(id, job);
-  runAiJob(job, prompt, String(body.style || 'cute'));
-  return { id };
-});
-route('GET', '/api/ai/sticker/:id', ({ user, params }) => {
-  const job = aiJobs.get(params.id);
-  if (!job || job.userId !== user.id) fail(404, '找不到這個工作');
-  return { status: job.status, svg: job.svg, image: job.image, error: job.error, partial: job.status === 'running' ? job.partial : undefined, chars: job.chars || 0, thinking: job.thinking || 0 };
-});
-// 管理後台：測試 AI 伺服器並列出可用的模型
-route('POST', '/api/admin/ai/test', async ({ user }) => {
-  requireAdmin(user);
-  const data = await aiFetch('/models', undefined, 10000).catch((e) => fail(400, e.message));
-  const models = (data?.data || []).map((m) => m.id).filter(Boolean).slice(0, 100);
-  // LM Studio 沒開「即時載入」時 /v1/models 只列已載入的模型；改問它自己的 API 有哪些已下載的
-  let downloaded = [];
-  if (!models.length) {
-    try {
-      const r = await fetch(cfg.aiBaseUrl().replace(/\/v1$/, '') + '/api/v0/models', { headers: aiAuthHeaders(), signal: AbortSignal.timeout(10000) });
-      const d = await r.json();
-      downloaded = (d?.data || []).filter((m) => m.type !== 'embeddings').map((m) => m.id).filter(Boolean).slice(0, 100);
-    } catch { /* 不是 LM Studio，或版本太舊 */ }
-  }
-  return { models, downloaded };
-});
 
 const calls = new Map();      // callId → 通話狀態
 const userCall = new Map();   // userId → 正在進行／響鈴中的 callId

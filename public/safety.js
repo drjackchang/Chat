@@ -258,24 +258,6 @@ async function adminSettings(body) {
     operatorName: h('input', { class: 'input', value: s.operatorName, placeholder: '顯示在隱私權政策與服務條款' }),
     contactEmail: h('input', { class: 'input', type: 'email', value: s.contactEmail, placeholder: 'support@example.com（上架必填）' }),
     blockedWords: h('textarea', { class: 'input', rows: 5, placeholder: '一行一個，或用逗號分隔。訊息中的這些字詞會被替換成＊' }, s.blockedWords),
-    aiBaseUrl: h('input', { class: 'input', value: s.aiBaseUrl || '', placeholder: 'http://192.168.1.20:1234/v1', inputmode: 'url', autocapitalize: 'off', spellcheck: 'false' }),
-    aiModel: h('input', { class: 'input', value: s.aiModel || '', placeholder: '例如 google/gemma-3-12b', list: 'ai-models', autocapitalize: 'off', spellcheck: 'false' }),
-    aiImageModel: h('input', { class: 'input', value: s.aiImageModel || '', placeholder: '留空（Gemma、LM Studio 請留空）', list: 'ai-models', autocapitalize: 'off', spellcheck: 'false' }),
-  };
-  const models = h('datalist', { id: 'ai-models' });
-  const aiNote = h('div', { class: 'about-line' });
-  const testAi = async () => {
-    aiNote.textContent = t('測試中…');
-    try {
-      await api('PATCH', '/api/admin/settings', { aiBaseUrl: f.aiBaseUrl.value });
-      const r = await api('POST', '/api/admin/ai/test');
-      const list = r.models.length ? r.models : r.downloaded || [];
-      models.replaceChildren(...list.map((m) => h('option', { value: m })));
-      aiNote.textContent = r.models.length ? t(`連線成功，可用的模型：${r.models.join('、')}`)
-        : list.length ? t(`連線成功，但模型還沒載入。已下載：${list.join('、')}。請在 LM Studio 載入模型，或到 Developer → Settings 打開「Just-in-Time Model Loading」，再按一次測試連線。`)
-          : t('連線成功，但伺服器沒有載入任何模型');
-      if (!f.aiModel.value && list.length) f.aiModel.value = list.find((m) => /gemma/i.test(m)) || list[0];
-    } catch (e) { aiNote.textContent = t(e.message); }
   };
   body.replaceChildren(
     h('div', { class: 'card' }, h('h4', {}, '註冊'),
@@ -286,16 +268,9 @@ async function adminSettings(body) {
       h('label', { class: 'field' }, h('span', {}, '聯絡信箱'), f.contactEmail),
       h('div', { class: 'about-line' }, h('a', { href: legalUrl('privacy'), target: '_blank' }, '預覽隱私權政策'), ' · ', h('a', { href: legalUrl('terms'), target: '_blank' }, '預覽服務條款'))),
     h('div', { class: 'card' }, h('h4', {}, '不當字詞過濾'), f.blockedWords),
-    h('div', { class: 'card' }, h('h4', {}, 'AI 做貼圖'),
-      h('p', { class: 'about-line' }, '填入 LM Studio、Ollama 等 OpenAI 相容 API 的網址（NAS 要連得到，LM Studio 需開啟「Serve on Local Network」）。留空就不顯示 AI 做貼圖。'),
-      h('label', { class: 'field' }, h('span', {}, 'AI 伺服器網址'), f.aiBaseUrl),
-      h('label', { class: 'field' }, h('span', {}, '語言模型'), f.aiModel),
-      h('label', { class: 'field' }, h('span', {}, '圖片模型（選填）'), f.aiImageModel), models,
-      h('button', { class: 'btn small', onclick: testAi }, '測試連線'), aiNote),
     h('button', { class: 'btn primary', onclick: async () => {
       try {
-        await api('PATCH', '/api/admin/settings', { allowRegister: reg.checked, inviteCode: f.inviteCode.value, operatorName: f.operatorName.value, contactEmail: f.contactEmail.value, blockedWords: f.blockedWords.value,
-          aiBaseUrl: f.aiBaseUrl.value, aiModel: f.aiModel.value, aiImageModel: f.aiImageModel.value });
+        await api('PATCH', '/api/admin/settings', { allowRegister: reg.checked, inviteCode: f.inviteCode.value, operatorName: f.operatorName.value, contactEmail: f.contactEmail.value, blockedWords: f.blockedWords.value });
         S.config = await api('GET', '/api/config');
         toast('設定已儲存');
       } catch (e) { toast(e.message); }

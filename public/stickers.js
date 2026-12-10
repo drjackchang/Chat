@@ -52,8 +52,6 @@ function stickerPickerItems(onDone, redraw) {
   items.push(head('我的貼圖', mine?.length ? h('button', { class: 'stk-edit', onclick: () => { STK.editing = !STK.editing; redraw(); } }, STK.editing ? '完成' : '編輯') : null));
   items.push(h('button', { class: 'stk-tile stk-add', title: '用照片做貼圖', onclick: () => { onDone(); pickStickerPhoto(); } },
     icon('image'), h('span', {}, '照片做貼圖')));
-  if (S.config?.aiStickers) items.push(h('button', { class: 'stk-tile stk-add stk-ai', title: '用 AI 做貼圖', onclick: () => { onDone(); aiStickerModal(); } },
-    h('b', { class: 'stk-ai-ic' }, '✨'), h('span', {}, 'AI 做貼圖')));
   if (!mine) {
     items.push(h('div', { class: 'stk-note' }, '載入中…'));
     loadStickers().then(redraw).catch((e) => toast(e.message));

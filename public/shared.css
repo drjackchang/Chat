@@ -156,15 +156,5 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
   html.kb-open .chat-head { padding-top: 6px !important; padding-bottom: 6px !important; min-height: 0 !important; }
 }
 
-/* AI 做貼圖 */
-.picker-grid.stickers button.stk-ai { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, #f5a623 18%, transparent)); }
-.stk-ai-ic { font-size: 1.5em; line-height: 1; }
-.ai-maker .ai-desc { resize: vertical; min-height: 4.5em; font: inherit; }
-.ai-maker .ai-gen { justify-self: stretch; }
-.ai-stage { display: grid; place-items: center; }
-.ai-stage .ai-result { width: 100%; height: 100%; display: block; }
-.ai-stage .ai-empty { font-size: 64px; opacity: .25; }
-
 /* 有新版本時的提示列 */
 .update-bar { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%); z-index: 9000; border: 0; border-radius: 999px; padding: 10px 18px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.25); cursor: pointer; }
-.ai-stage .ai-result.drawing { opacity: .85; }
