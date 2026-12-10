@@ -1635,7 +1635,8 @@ function finishCall(c, status) {
   clearTimeout(c.ringTimer); clearTimeout(c.graceTimer);
   if (userCall.get(c.caller) === c.id) userCall.delete(c.caller);
   if (userCall.get(c.callee) === c.id) userCall.delete(c.callee);
-  const final = c.answeredAt ? 'ended' : status;
+  // 接了但一直沒連上（網路擋住）記成「通話失敗」，不要顯示成 0:00 的通話
+  const final = c.connectedAt ? 'ended' : c.answeredAt ? 'failed' : status;
   const ev = { type: 'call_end', callId: c.id, status: final };
   sendToUser(c.caller, ev); sendToUser(c.callee, ev);
   const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
@@ -1704,6 +1705,7 @@ Object.assign(wsHandlers, {
   },
   call_failed(uid, d) {
     const c = callOf(uid, d);
+    if (d.diag) console.log('通話失敗診斷：' + String(d.diag).replace(/[\r\n]/g, ' ').slice(0, 300));
     if (c) finishCall(c, 'failed');
   },
   call_connected(uid, d) {

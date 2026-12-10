@@ -9,7 +9,7 @@ async function iceConfig() {
   if (CALL.ice && CALL.ice.exp > Date.now()) return CALL.ice.servers;
   try {
     const d = await api('GET', '/api/ice');
-    CALL.ice = { servers: d.iceServers, exp: Date.now() + 30 * 60e3 };
+    CALL.ice = { servers: d.iceServers, exp: Date.now() + 30 * 60e3 }; CALL.turn = d.turn;
     return d.iceServers;
   } catch { return [{ urls: 'stun:stun.cloudflare.com:3478' }]; }
 }
@@ -99,20 +99,46 @@ async function createPeer(c) {
   c.local.getTracks().forEach((t) => pc.addTrack(t, c.local));
   c.remote = new MediaStream();
   pc.ontrack = (e) => { c.remote.addTrack(e.track); attachRemote(); };
-  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ type: 'call_signal', callId: c.id, data: { candidate: e.candidate.toJSON() } }); };
+  c.diag = { local: {}, remote: {}, sdp: 0 };
+  pc.onicecandidate = (e) => {
+    if (!e.candidate) return;
+    const typ = candType(e.candidate.candidate); c.diag.local[typ] = (c.diag.local[typ] || 0) + 1;
+    wsSend({ type: 'call_signal', callId: c.id, data: { candidate: e.candidate.toJSON() } });
+  };
+  // 30 秒還連不上就結束，避免一直停在「連線中…」
+  clearTimeout(c.connectTimer);
+  c.connectTimer = setTimeout(() => { if (CALL.cur === c && c.state !== 'active') callFailed(c, 'timeout'); }, 30000);
+  pc.oniceconnectionstatechange = () => {
+    if (CALL.cur !== c) return;
+    if (pc.iceConnectionState === 'failed' && !c.startedAt) callFailed(c, 'ice-failed');
+    if ((pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') && pc.connectionState === undefined && c.state !== 'active') {
+      c.state = 'active'; c.startedAt = Date.now(); wsSend({ type: 'call_connected', callId: c.id }); renderCallUI();
+    }
+  };
   pc.onconnectionstatechange = () => {
     if (CALL.cur !== c) return;
     const st = pc.connectionState;
     if (st === 'connected') {
+      clearTimeout(c.connectTimer);
       if (c.state !== 'active') { c.state = 'active'; c.startedAt = Date.now(); wsSend({ type: 'call_connected', callId: c.id }); }
       c.weak = false; renderCallUI();
     } else if (st === 'disconnected') { c.weak = true; renderCallUI(); }
-    else if (st === 'failed') {
-      toast(c.startedAt ? '通話中斷了' : '連不上對方，可能是網路限制。管理員設定通話轉接（TURN）後就能改善', 6000);
-      wsSend({ type: 'call_failed', callId: c.id }); endCallLocal();
-    }
+    else if (st === 'failed') callFailed(c, 'failed');
   };
   return pc;
+}
+const candType = (line) => (/ typ (\w+)/.exec(line || '') || [])[1] || '?';
+// 連線失敗：告訴伺服器卡在哪裡（記在 NAS 日誌），方便判斷是網路擋住還是程式問題
+function callFailed(c, why) {
+  if (CALL.cur !== c || c.failed) return;
+  c.failed = true;
+  clearTimeout(c.connectTimer);
+  const fmt = (o) => Object.entries(o).map(([k, v]) => k + v).join(' ') || '無';
+  const pc = c.pc;
+  const diag = `${why}｜${c.role === 'caller' ? '撥出方' : '接聽方'}｜本機候選 ${fmt(c.diag?.local || {})}｜對方候選 ${fmt(c.diag?.remote || {})}｜SDP ${c.diag?.sdp || 0}｜ice ${pc?.iceConnectionState}/${pc?.iceGatheringState}｜轉接 ${CALL.turn ? '有' : '無'}`;
+  toast(c.startedAt ? '通話中斷了' : '連不上對方，可能是網路限制。管理員設定通話轉接（TURN）後就能改善', 6000);
+  wsSend({ type: 'call_failed', callId: c.id, diag });
+  endCallLocal();
 }
 async function flushIce(c) {
   for (const cand of c.iceBuf.splice(0)) await c.pc.addIceCandidate(cand).catch(() => {});
@@ -152,6 +178,8 @@ async function onCallEvent(ev) {
     case 'call_signal': {
       if (!c || c.id !== ev.callId || !c.pc) return;
       const { sdp, candidate } = ev.data || {};
+      if (sdp) c.diag.sdp++;
+      if (candidate) { const typ = candType(candidate.candidate); c.diag.remote[typ] = (c.diag.remote[typ] || 0) + 1; }
       if (sdp) {
         await c.pc.setRemoteDescription(sdp);
         if (sdp.type === 'offer') {
@@ -194,6 +222,7 @@ function endCallLocal() {
   const c = CALL.cur;
   if (!c) return;
   CALL.cur = null;
+  clearTimeout(c.connectTimer);
   stopTone();
   clearInterval(c.clock);
   try { c.pc?.close(); } catch { /* ignore */ }
