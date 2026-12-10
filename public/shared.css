@@ -96,6 +96,7 @@ body.in-call { overflow: hidden; }
 .call-ov.video.has-remote .call-remote { display: block; }
 .call-local { position: absolute; top: calc(env(safe-area-inset-top) + 16px); right: 16px; width: min(30vw, 168px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 16px; background: #222; box-shadow: 0 10px 30px rgba(0,0,0,.45); transform: scaleX(-1); z-index: 2; display: none; }
 .call-ov.video .call-local { display: block; }
+.call-ov.rear .call-local { transform: none; }
 .call-ov.video.cam-off .call-local { display: none; }
 /* 還沒接通的視訊：自己的畫面先當背景 */
 .call-ov.video:not(.has-remote) .call-local { inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; opacity: .55; z-index: 0; }

@@ -295,8 +295,15 @@ function callUI() {
   renderCallUI();
 }
 function showLocal() {
-  const c = CALL.cur; if (!c?.els) return;
-  if (c.video) { c.els.localV.srcObject = c.local; c.els.localV.play?.().catch(() => {}); }
+  const c = CALL.cur; if (!c?.els || !c.video || !c.local) return;
+  // 前鏡頭才左右鏡像（像照鏡子）；後鏡頭照實際方向顯示
+  c.ui?.classList.toggle('rear', c.facing === 'environment');
+  // iOS WebKit：<video> 改大小或位置後常停止繪製（只剩透明方框），重新接上串流才會恢復
+  const el = c.els.localV;
+  el.srcObject = null;
+  el.srcObject = c.local;
+  el.play?.().catch(() => {});
+  c.local.getVideoTracks().forEach((t) => { if (!t.lianWatch) { t.lianWatch = true; t.addEventListener('unmute', () => { if (CALL.cur === c) showLocal(); }); } });
 }
 function attachRemote() {
   const c = CALL.cur; if (!c?.els) return;
@@ -304,7 +311,11 @@ function attachRemote() {
   const el = c.video ? c.els.remoteV : c.els.remoteA;
   if (el.srcObject !== c.remote) el.srcObject = c.remote;
   el.play?.().catch(() => {});
-  if (c.video && c.remote.getVideoTracks().length) c.ui.classList.add('has-remote');
+  if (c.video && c.remote.getVideoTracks().length && !c.ui.classList.contains('has-remote')) {
+    c.ui.classList.add('has-remote');
+    // 自己的畫面從全螢幕背景縮到右上角，版面變了要重新接上，iOS 才不會變透明方框
+    requestAnimationFrame(() => requestAnimationFrame(showLocal));
+  }
 }
 function ctrlBtn(ic, label, fn, cls = '') {
   return h('button', { class: 'call-btn ' + cls, onclick: fn, 'aria-label': label }, h('span', { class: 'call-ic' }, icon(ic)), h('em', {}, label));
