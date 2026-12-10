@@ -1,6 +1,6 @@
 // Lian Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'lian-v11';
-const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/stickers.js', '/location.js', '/sounds.js', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'lian-v12';
+const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/stickers.js', '/location.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -34,10 +34,13 @@ self.addEventListener('push', (e) => {
     await self.registration.showNotification(d.title || 'Lian', {
       body: d.body || '你有一則新訊息',
       icon: d.icon || '/icon-192.png',
-      badge: '/icon-192.png',
+      badge: '/badge-96.png',
       tag: d.tag || 'linkup',
       renotify: true,
       data: { chatId: d.chatId || null },
+      // 來電：通知停留到使用者處理，並持續震動
+      requireInteraction: !!d.call,
+      vibrate: d.call ? [500, 250, 500, 250, 500, 250, 500] : [120, 60, 120],
     });
   })());
 });

@@ -18,6 +18,11 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  phoneOff: '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7a2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/>',
+  video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
+  videoOff: '<path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  micOff: '<line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
   mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
@@ -230,7 +235,7 @@ function preview(m, chat) {
   if (m.removed) t = '訊息已被管理員移除';
   else if (m.deleted) t = '訊息已收回';
   else if (chat?.type === 'group' && isBlocked(m.senderId)) t = '已封鎖使用者的訊息';
-  else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}`, location: m.type === 'location' ? locPreview(m) : '' }[m.type] || m.text;
+  else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}`, location: m.type === 'location' ? locPreview(m) : '', call: m.type === 'call' ? callPreviewText(m) : '' }[m.type] || m.text;
   if (m.type === 'system' || !chat || chat.type === 'note') return t;
   if (m.senderId === S.me.id) return '你：' + t;
   if (chat.type === 'group') return userOf(m.senderId).displayName + '：' + t;
@@ -281,6 +286,7 @@ async function loadFriends() {
 }
 function logout(expired, message) {
   STK.list = null; STK.editing = false;
+  if (CALL.cur) hangUp();
   if (S.token && !expired) {
     const tok = S.token;
     disablePush(tok).finally(() => fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } }).catch(() => {}));
@@ -737,6 +743,8 @@ function renderMain() {
     iconBtn('back', closeChat, '返回', 'back-btn'),
     R.headAv,
     h('div', { class: 'title', onclick: toggleInfo }, R.headName, R.headSub),
+    chat?.type === 'direct' && !chat.peerGone ? iconBtn('phone', () => startCall(chat.id, false), '語音通話', 'call-head-btn') : null,
+    chat?.type === 'direct' && !chat.peerGone ? iconBtn('video', () => startCall(chat.id, true), '視訊通話', 'call-head-btn') : null,
     iconBtn('search', toggleSearch, '搜尋訊息'),
     iconBtn('info', toggleInfo, '聊天室資訊'));
   R.main.replaceChildren(head, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.composer);
@@ -822,6 +830,7 @@ function msgEl(m, prev, chat) {
   else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
   else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '已封鎖使用者的訊息・點一下顯示');
   else if (m.type === 'location') bubble = locationBubble(m);
+  else if (m.type === 'call') bubble = callBubble(m, chat);
   else if (m.type === 'sticker' && m.attachment) bubble = h('div', { class: 'bubble sticker custom' },
     h('img', { src: m.attachment.url, alt: '貼圖', loading: 'lazy', draggable: 'false', width: 160, height: 160 }));
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
@@ -885,7 +894,7 @@ function msgEl(m, prev, chat) {
 }
 const a = (m) => m.attachment || {};
 function quoteEl(r) {
-  const txt = r.deleted ? '訊息已收回' : ({ image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${r.name}`, location: '[位置]' }[r.type] || r.text);
+  const txt = r.deleted ? '訊息已收回' : ({ image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${r.name}`, location: '[位置]', call: '[通話]' }[r.type] || r.text);
   return h('span', { class: 'quote', onclick: (e) => { e.stopPropagation(); jumpTo(r.id); } }, h('b', {}, userOf(r.senderId).displayName), txt);
 }
 
@@ -921,7 +930,7 @@ function messageMenu(m, x, y) {
     menuItem('回覆', 'reply', () => setReply(m)),
     m.type === 'location' ? menuItem('複製位置', 'copy', () => copyLocation(m)) : null,
     m.type === 'text' ? menuItem('複製', 'copy', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'))) : null,
-    menuItem('轉傳', 'forward', () => forwardModal(m)),
+    m.type !== 'call' ? menuItem('轉傳', 'forward', () => forwardModal(m)) : null,
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
     m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
     m.type === 'image' ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
@@ -1288,6 +1297,7 @@ function connectWS() {
   S.ws = ws;
   ws.onopen = async () => {
     S.wsRetry = 0; setConn(true);
+    callOnReconnect();
     if (S.hadConnected) {
       await loadChats().catch(() => {});
       S.msgs.clear();
@@ -1315,6 +1325,7 @@ let listRaf;
 const scheduleList = () => { cancelAnimationFrame(listRaf); listRaf = requestAnimationFrame(() => { renderChatList(); updateBadges(); }); };
 
 async function onEvent(ev) {
+  if (ev.type?.startsWith('call_')) return onCallEvent(ev);
   switch (ev.type) {
     case 'message': {
       const m = ev.message;

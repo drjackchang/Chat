@@ -81,3 +81,49 @@
 .sound-chip:hover { color: var(--text); }
 .sound-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .push-why.sound-note { margin-top: 0 !important; background: transparent !important; border: 0 !important; color: var(--muted) !important; padding: 0 !important; font-size: .8em; }
+
+/* ───── 通話 ───── */
+.chat-head .call-head-btn { color: var(--accent); }
+body.in-call { overflow: hidden; }
+.call-ov { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 56px) 20px calc(env(safe-area-inset-bottom) + 36px);
+  color: #fff; background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--accent) 55%, #0b0d14) 0%, #0b0d14 70%); animation: call-in .25s ease-out; }
+@keyframes call-in { from { opacity: 0; transform: scale(1.02); } to { opacity: 1; transform: none; } }
+.call-remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; display: none; }
+.call-ov.video.has-remote .call-remote { display: block; }
+.call-local { position: absolute; top: calc(env(safe-area-inset-top) + 16px); right: 16px; width: min(30vw, 168px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 16px; background: #222; box-shadow: 0 10px 30px rgba(0,0,0,.45); transform: scaleX(-1); z-index: 2; display: none; }
+.call-ov.video .call-local { display: block; }
+.call-ov.video.cam-off .call-local { display: none; }
+/* 還沒接通的視訊：自己的畫面先當背景 */
+.call-ov.video:not(.has-remote) .call-local { inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; opacity: .55; z-index: 0; }
+.call-info { position: relative; z-index: 1; display: grid; justify-items: center; gap: 10px; text-align: center; }
+.call-av .avatar, .call-av > * { box-shadow: 0 0 0 6px rgba(255,255,255,.08), 0 0 0 14px rgba(255,255,255,.04); border-radius: 50%; }
+.call-ov:not(.has-remote) .call-av { animation: call-breathe 2.4s ease-in-out infinite; }
+@keyframes call-breathe { 50% { transform: scale(1.04); } }
+.call-name { font-size: 1.6em; font-weight: 700; letter-spacing: .01em; text-shadow: 0 2px 12px rgba(0,0,0,.4); }
+.call-status { font-size: .98em; opacity: .85; font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+.call-ov.has-remote .call-av { display: none; }
+.call-ov.has-remote .call-info { align-self: flex-start; justify-items: start; gap: 2px; }
+.call-ov.has-remote .call-name { font-size: 1.15em; }
+.call-ctrls { position: relative; z-index: 1; display: flex; gap: 22px; justify-content: center; flex-wrap: wrap; }
+.call-btn { display: grid; justify-items: center; gap: 8px; color: #fff; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.call-btn em { font-style: normal; font-size: .78em; opacity: .9; text-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.call-ic { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.16); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); transition: transform .12s, background .15s; }
+.call-ic .icon svg { width: 26px; height: 26px; stroke: currentColor; }
+.call-btn:active .call-ic { transform: scale(.92); }
+.call-btn.on .call-ic { background: #fff; color: #111; }
+.call-btn.end .call-ic { background: #e5484d; }
+.call-btn.accept .call-ic { background: #22a55a; animation: call-ring 1.2s ease-in-out infinite; }
+@keyframes call-ring { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-12deg); } 20%, 40% { transform: rotate(12deg); } 50% { transform: rotate(0); } }
+
+/* 聊天室裡的通話紀錄 */
+.bubble.callrec { display: flex; align-items: center; gap: 10px; padding: 10px 12px !important; min-width: 190px; }
+.msg.mine .bubble.callrec, .msg .bubble.callrec { background: var(--card, var(--panel)) !important; color: var(--text) !important; border: 1px solid var(--border); }
+.callrec-ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
+.callrec-ic .icon svg { width: 18px; height: 18px; }
+.bubble.callrec.missed .callrec-ic { background: rgba(229,72,77,.14); color: #e5484d; }
+.bubble.callrec.missed b { color: #e5484d; }
+.callrec-t { display: grid; gap: 1px; flex: 1; }
+.callrec-t b { font-size: .92em; }
+.callrec-t small { font-size: .76em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.callrec-btn { padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 700; font-size: .8em; }

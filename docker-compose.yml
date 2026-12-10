@@ -17,6 +17,9 @@ services:
       OPERATOR_NAME: "你的名字或團隊名稱"
       CONTACT_EMAIL: "you@example.com"   # 顯示在隱私權政策，上架必填
       VAPID_SUBJECT: "mailto:you@example.com"
+      # 通話轉接（Cloudflare TURN，選用）：有些行動網路兩台手機直接連不上，填了就能透過 Cloudflare 轉接
+      # CF_TURN_KEY_ID: "你的 Turn Token ID"
+      # CF_TURN_KEY_API_TOKEN: "你的 API Token"
       # iOS App 的 Apple 推播（設定方式見 mobile/README.md）。把 .p8 金鑰放進 data/ 資料夾
       # APNS_KEY_ID: "XXXXXXXXXX"
       # APNS_TEAM_ID: "YYYYYYYYYY"

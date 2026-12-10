@@ -1,0 +1,313 @@
+'use strict';
+/* ───────────── 語音／視訊通話（WebRTC） ─────────────
+   伺服器只轉送訊號（call_*）；聲音和畫面由兩台裝置直接傳，直連不通時走 TURN 轉接。
+   流程：撥打方 call_invite → 對方 call_accept → 撥打方建立 offer → 對方 answer → 交換 ICE → 通話中 */
+
+const CALL = { cur: null, ice: null, tone: null };
+
+async function iceConfig() {
+  if (CALL.ice && CALL.ice.exp > Date.now()) return CALL.ice.servers;
+  try {
+    const d = await api('GET', '/api/ice');
+    CALL.ice = { servers: d.iceServers, exp: Date.now() + 30 * 60e3 };
+    return d.iceServers;
+  } catch { return [{ urls: 'stun:stun.cloudflare.com:3478' }]; }
+}
+
+function mediaError(e, video) {
+  const what = video ? '麥克風和相機' : '麥克風';
+  if (!navigator.mediaDevices?.getUserMedia) return '這個瀏覽器不支援通話，請改用最新版的 Safari 或 Chrome（網址必須是 https）';
+  if (e?.name === 'NotAllowedError') return `沒有${what}權限。請到手機或瀏覽器的設定允許 Lian 使用${what}，再試一次`;
+  if (e?.name === 'NotFoundError') return `找不到${what}`;
+  if (e?.name === 'NotReadableError') return `${what}正被其他 App 使用中`;
+  return `無法使用${what}：${e?.message || e}`;
+}
+function getMedia(video, facing = 'user') {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+  });
+}
+
+// ── 鈴聲：來電響鈴、撥出等待音（Web Audio 合成，不需要音效檔）
+function startTone(kind) {
+  stopTone();
+  const play = () => {
+    try {
+      soundCtx = soundCtx || new AudioContext();
+      if (soundCtx.state === 'suspended') soundCtx.resume();
+      if (kind === 'ring') {
+        [0, 0.22, 0.9, 1.12].forEach((at, i) => tone(soundCtx, { freq: i % 2 ? 1046.5 : 1318.5, type: 'triangle', at, dur: 0.2, vol: 0.18 }));
+        navigator.vibrate?.([400, 200, 400]);
+      } else {
+        tone(soundCtx, { freq: 440, at: 0, dur: 1.6, vol: 0.05, attack: 0.05 });
+        tone(soundCtx, { freq: 480, at: 0, dur: 1.6, vol: 0.05, attack: 0.05 });
+      }
+    } catch { /* ignore */ }
+  };
+  play();
+  CALL.tone = setInterval(play, kind === 'ring' ? 2600 : 4000);
+}
+function stopTone() { clearInterval(CALL.tone); CALL.tone = null; navigator.vibrate?.(0); }
+
+// ── 撥打
+async function startCall(chatId, video) {
+  if (CALL.cur) return toast('你已經在通話中');
+  const chat = S.chats.get(chatId);
+  if (!chat || chat.type !== 'direct') return;
+  if (!wsReady()) return;
+  const peer = otherMember(chat);
+  const c = CALL.cur = { ref: Math.random().toString(36).slice(2), id: null, chatId, peerId: peer.id, video, role: 'caller', state: 'calling', iceBuf: [], camOn: video, micOn: true, facing: 'user' };
+  callUI();
+  try { c.local = await getMedia(video); } catch (e) { endCallLocal(); return toast(mediaError(e, video), 6000); }
+  if (CALL.cur !== c) { c.local.getTracks().forEach((t) => t.stop()); return; }
+  showLocal();
+  startTone('ringback');
+  wsSend({ type: 'call_invite', chatId, video, ref: c.ref });
+}
+
+// ── 接聽／拒接
+async function acceptCall() {
+  const c = CALL.cur;
+  if (!c || c.role !== 'callee' || c.state !== 'incoming') return;
+  stopTone();
+  c.state = 'connecting'; renderCallUI();
+  try { c.local = await getMedia(c.video); } catch (e) {
+    toast(mediaError(e, c.video), 6000);
+    wsSend({ type: 'call_reject', callId: c.id }); return endCallLocal();
+  }
+  if (CALL.cur !== c) { c.local.getTracks().forEach((t) => t.stop()); return; }
+  showLocal();
+  await createPeer(c);
+  wsSend({ type: 'call_accept', callId: c.id });
+}
+function declineCall() {
+  const c = CALL.cur;
+  if (!c) return;
+  wsSend({ type: c.role === 'callee' && c.state === 'incoming' ? 'call_reject' : 'call_hangup', callId: c.id });
+  endCallLocal();
+}
+function hangUp() {
+  const c = CALL.cur;
+  if (!c) return;
+  if (c.id) wsSend({ type: 'call_hangup', callId: c.id });
+  endCallLocal();
+}
+
+async function createPeer(c) {
+  const pc = c.pc = new RTCPeerConnection({ iceServers: await iceConfig() });
+  c.local.getTracks().forEach((t) => pc.addTrack(t, c.local));
+  c.remote = new MediaStream();
+  pc.ontrack = (e) => { c.remote.addTrack(e.track); attachRemote(); };
+  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ type: 'call_signal', callId: c.id, data: { candidate: e.candidate.toJSON() } }); };
+  pc.onconnectionstatechange = () => {
+    if (CALL.cur !== c) return;
+    const st = pc.connectionState;
+    if (st === 'connected') {
+      if (c.state !== 'active') { c.state = 'active'; c.startedAt = Date.now(); wsSend({ type: 'call_connected', callId: c.id }); }
+      c.weak = false; renderCallUI();
+    } else if (st === 'disconnected') { c.weak = true; renderCallUI(); }
+    else if (st === 'failed') {
+      toast(c.startedAt ? '通話中斷了' : '連不上對方，可能是網路限制。管理員設定通話轉接（TURN）後就能改善', 6000);
+      wsSend({ type: 'call_failed', callId: c.id }); endCallLocal();
+    }
+  };
+  return pc;
+}
+async function flushIce(c) {
+  for (const cand of c.iceBuf.splice(0)) await c.pc.addIceCandidate(cand).catch(() => {});
+}
+
+// ── 伺服器傳來的通話事件
+async function onCallEvent(ev) {
+  const c = CALL.cur;
+  switch (ev.type) {
+    case 'call_created':
+      if (c && c.ref === ev.ref) c.id = ev.callId;
+      break;
+    case 'call_error':
+      if (c && (!ev.ref || c.ref === ev.ref)) { toast(ev.message, 5000); endCallLocal(); }
+      break;
+    case 'call_invite': {
+      if (c) return; // 已在通話中，伺服器會判斷忙線
+      const chat = await ensureChat(ev.chatId);
+      if (!chat || CALL.cur) return;
+      CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user' };
+      callUI(); startTone('ring');
+      if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted' && !pushActive()) {
+        try { new Notification(userOf(ev.from).displayName, { body: ev.video ? '視訊來電' : '語音來電', tag: 'call-' + ev.callId }); } catch { /* ignore */ }
+      }
+      break;
+    }
+    case 'call_accepted': {
+      if (!c || c.id !== ev.callId || c.role !== 'caller') return;
+      stopTone();
+      c.state = 'connecting'; renderCallUI();
+      const pc = await createPeer(c);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      wsSend({ type: 'call_signal', callId: c.id, data: { sdp: pc.localDescription.toJSON() } });
+      break;
+    }
+    case 'call_signal': {
+      if (!c || c.id !== ev.callId || !c.pc) return;
+      const { sdp, candidate } = ev.data || {};
+      if (sdp) {
+        await c.pc.setRemoteDescription(sdp);
+        if (sdp.type === 'offer') {
+          const ans = await c.pc.createAnswer();
+          await c.pc.setLocalDescription(ans);
+          wsSend({ type: 'call_signal', callId: c.id, data: { sdp: c.pc.localDescription.toJSON() } });
+        }
+        await flushIce(c);
+      } else if (candidate) {
+        if (c.pc.remoteDescription) await c.pc.addIceCandidate(candidate).catch(() => {});
+        else c.iceBuf.push(candidate);
+      }
+      break;
+    }
+    case 'call_taken':
+      if (c && c.id === ev.callId) { toast('已在其他裝置接聽'); endCallLocal(); }
+      break;
+    case 'call_peer_away':
+      if (c && c.id === ev.callId) { c.weak = true; renderCallUI(); }
+      break;
+    case 'call_peer_back':
+      if (c && c.id === ev.callId) { c.weak = false; renderCallUI(); }
+      break;
+    case 'call_end':
+      if (c && c.id === ev.callId) {
+        const msg = { rejected: c.role === 'caller' ? '對方已拒接' : '', busy: '對方忙線中', missed: c.role === 'caller' ? '對方沒有接聽' : '', failed: '通話失敗' }[ev.status];
+        if (msg) toast(msg);
+        endCallLocal();
+      }
+      break;
+  }
+}
+// WebSocket 重新連上時，把這通電話接回來
+function callOnReconnect() {
+  const c = CALL.cur;
+  if (c?.id && c.state !== 'incoming') wsSend({ type: 'call_rejoin', callId: c.id });
+}
+
+function endCallLocal() {
+  const c = CALL.cur;
+  if (!c) return;
+  CALL.cur = null;
+  stopTone();
+  clearInterval(c.clock);
+  try { c.pc?.close(); } catch { /* ignore */ }
+  c.local?.getTracks().forEach((t) => t.stop());
+  c.ui?.remove();
+  document.body.classList.remove('in-call');
+}
+
+// ── 通話中控制
+function toggleMic() {
+  const c = CALL.cur; if (!c?.local) return;
+  c.micOn = !c.micOn;
+  c.local.getAudioTracks().forEach((t) => { t.enabled = c.micOn; });
+  renderCallUI();
+}
+function toggleCam() {
+  const c = CALL.cur; if (!c?.local || !c.video) return;
+  c.camOn = !c.camOn;
+  c.local.getVideoTracks().forEach((t) => { t.enabled = c.camOn; });
+  renderCallUI();
+}
+async function flipCam() {
+  const c = CALL.cur; if (!c?.local || !c.video) return;
+  const facing = c.facing === 'user' ? 'environment' : 'user';
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } });
+    const track = s.getVideoTracks()[0];
+    const old = c.local.getVideoTracks()[0];
+    const sender = c.pc?.getSenders().find((x) => x.track?.kind === 'video');
+    if (sender) await sender.replaceTrack(track);
+    if (old) { c.local.removeTrack(old); old.stop(); }
+    c.local.addTrack(track);
+    track.enabled = c.camOn;
+    c.facing = facing; showLocal(); renderCallUI();
+  } catch { toast('無法切換鏡頭'); }
+}
+
+// ── 畫面
+function fmtDur(sec) { return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+function callUI() {
+  const c = CALL.cur;
+  const u = userOf(c.peerId);
+  c.els = {
+    remoteV: h('video', { class: 'call-remote', autoplay: true, playsinline: true }),
+    remoteA: h('audio', { autoplay: true }),
+    localV: h('video', { class: 'call-local', autoplay: true, playsinline: true, muted: true }),
+    status: h('div', { class: 'call-status' }),
+    ctrls: h('div', { class: 'call-ctrls' }),
+  };
+  c.ui = h('div', { class: 'call-ov' + (c.video ? ' video' : ''), role: 'dialog', 'aria-label': '通話' },
+    c.els.remoteV, c.els.remoteA, c.els.localV,
+    h('div', { class: 'call-info' },
+      h('div', { class: 'call-av' }, avatar(u.avatar, u.displayName, u.id, 112)),
+      h('div', { class: 'call-name' }, chatMeta(S.chats.get(c.chatId)).name || u.displayName),
+      c.els.status),
+    c.els.ctrls);
+  document.body.append(c.ui);
+  document.body.classList.add('in-call');
+  c.clock = setInterval(() => { if (CALL.cur === c && c.state === 'active') c.els.status.textContent = (c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - c.startedAt) / 1000)); }, 1000);
+  renderCallUI();
+}
+function showLocal() {
+  const c = CALL.cur; if (!c?.els) return;
+  if (c.video) { c.els.localV.srcObject = c.local; c.els.localV.play?.().catch(() => {}); }
+}
+function attachRemote() {
+  const c = CALL.cur; if (!c?.els) return;
+  // 視訊通話的聲音跟著 <video> 播；語音通話用 <audio>（只用一個，避免聲音重複）
+  const el = c.video ? c.els.remoteV : c.els.remoteA;
+  if (el.srcObject !== c.remote) el.srcObject = c.remote;
+  el.play?.().catch(() => {});
+  if (c.video && c.remote.getVideoTracks().length) c.ui.classList.add('has-remote');
+}
+function ctrlBtn(ic, label, fn, cls = '') {
+  return h('button', { class: 'call-btn ' + cls, onclick: fn, 'aria-label': label }, h('span', { class: 'call-ic' }, icon(ic)), h('em', {}, label));
+}
+function renderCallUI() {
+  const c = CALL.cur; if (!c?.els) return;
+  const kind = c.video ? '視訊' : '語音';
+  c.els.status.textContent = {
+    calling: `${kind}通話撥號中…`, incoming: `${kind}來電`, connecting: '連線中…',
+    active: (c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - (c.startedAt || Date.now())) / 1000)),
+  }[c.state];
+  c.ui.classList.toggle('cam-off', !c.camOn);
+  if (c.state === 'incoming') {
+    c.els.ctrls.replaceChildren(
+      ctrlBtn('phoneOff', '拒接', declineCall, 'end'),
+      ctrlBtn(c.video ? 'video' : 'phone', '接聽', acceptCall, 'accept'));
+    return;
+  }
+  c.els.ctrls.replaceChildren(
+    ctrlBtn(c.micOn ? 'mic' : 'micOff', c.micOn ? '靜音' : '取消靜音', toggleMic, c.micOn ? '' : 'on'),
+    c.video ? ctrlBtn(c.camOn ? 'video' : 'videoOff', c.camOn ? '關鏡頭' : '開鏡頭', toggleCam, c.camOn ? '' : 'on') : null,
+    c.video ? ctrlBtn('refresh', '翻轉', flipCam) : null,
+    ctrlBtn('phoneOff', c.state === 'active' ? '掛斷' : '取消', hangUp, 'end'));
+}
+
+// ── 聊天室裡的通話紀錄
+function callInfo(m) {
+  let d = {};
+  try { d = JSON.parse(m.text); } catch { /* ignore */ }
+  const mine = m.senderId === S.me.id; // 我是撥打方
+  const kind = d.video ? '視訊' : '語音';
+  const missedForMe = !mine && ['missed', 'cancelled', 'busy'].includes(d.status);
+  const label = d.status === 'ended' ? `${kind}通話` : mine
+    ? { missed: '對方未接聽', cancelled: '已取消', rejected: '對方已拒接', busy: '對方忙線中', failed: '通話失敗' }[d.status] || `${kind}通話`
+    : { rejected: '已拒接', failed: '通話失敗' }[d.status] || `未接${kind}來電`;
+  return { d, label, sub: d.status === 'ended' ? fmtDur(d.duration || 0) : kind + '通話', missed: missedForMe };
+}
+function callPreviewText(m) { const i = callInfo(m); return `[通話] ${i.label}${i.d.status === 'ended' ? ' ' + i.sub : ''}`; }
+function callBubble(m, chat) {
+  const i = callInfo(m);
+  return h('div', { class: 'bubble callrec' + (i.missed ? ' missed' : '') },
+    h('span', { class: 'callrec-ic' }, icon(i.d.status === 'ended' ? (i.d.video ? 'video' : 'phone') : 'phoneOff')),
+    h('span', { class: 'callrec-t' }, h('b', {}, i.label), h('small', {}, i.sub)),
+    chat.type === 'direct' && !chat.peerGone ? h('button', { class: 'callrec-btn', onclick: () => startCall(chat.id, !!i.d.video) }, '回撥') : null);
+}

@@ -196,6 +196,21 @@
 
 刪容器、刪映像檔都不會動到 `data/` 裡的訊息、帳號和照片。
 
+## 通話轉接（Cloudflare TURN，建議設定）
+
+語音／視訊通話時，聲音和畫面是兩台手機直接傳。大部分網路都能直連，但部分行動網路、公司網路會擋，這時要有「轉接伺服器」。不設定也能通話，只是少數情況會出現「連不上對方」。
+
+1. 登入 Cloudflare 後台，左側選單找 **Realtime**（舊名 Calls），進入 **TURN Server**，按 **Create**，名稱填 `lian`。
+2. 建立後會顯示 **Turn Token ID** 和 **API Token**。API Token 只會顯示一次，先複製到備忘錄，**不要給別人**。
+3. 到 Container Manager → 專案 → lian → YAML 設定，在 `lian` 的 `environment:` 底下加兩行（和 `VAPID_SUBJECT` 對齊）：
+   ```yaml
+         CF_TURN_KEY_ID: "你的 Turn Token ID"
+         CF_TURN_KEY_API_TOKEN: "你的 API Token"
+   ```
+4. 儲存後 **停止 → 啟動**（只改設定不用重新建置）。容器日誌出現「通話轉接（Cloudflare TURN）已啟用」就完成了。
+
+Cloudflare 的 TURN 有免費額度，家人朋友之間的通話量通常用不完；實際額度以 Cloudflare 後台顯示為準。
+
 ## 之後要接 iOS App 時（現在不用做）
 
 等你在 Mac 上把 App 建置好，再回來做這一步。詳細步驟在 [mobile/README.md](../mobile/README.md)。

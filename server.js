@@ -377,14 +377,14 @@ function broadcastUser(uid) {
   for (const id of [uid, ...relatedUsers(uid)]) sendToUser(id, { type: 'user', user: u });
 }
 
-function postMessage(chatId, senderId, type, text, attachment = null, replyTo = null) {
+function postMessage(chatId, senderId, type, text, attachment = null, replyTo = null, opts = {}) {
   const t = now();
   const id = Number(q(`INSERT INTO messages (chat_id, sender_id, type, text, attachment, reply_to, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(chatId, senderId, type, text, attachment ? JSON.stringify(attachment) : null, replyTo, t).lastInsertRowid);
   const msg = getMsg(id);
   broadcastChat(chatId, { type: 'message', message: msg });
-  if (senderId) setImmediate(() => pushMessage(chatId, msg));
+  if (senderId && opts.push !== false) setImmediate(() => pushMessage(chatId, msg));
   if (senderId) {
     q('UPDATE chat_members SET last_read_id = ? WHERE chat_id = ? AND user_id = ?').run(id, chatId, senderId);
     broadcastChat(chatId, { type: 'read', chatId, userId: senderId, lastReadId: id });
@@ -1013,7 +1013,7 @@ function unreadTotal(uid) {
             WHERE msg.id > m.last_read_id AND msg.sender_id IS NOT NULL AND msg.sender_id != ? AND msg.deleted = 0 AND m.muted = 0`).get(uid, uid).n;
 }
 function msgPreviewText(m) {
-  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}`, location: `分享了位置 📍 ${locationLabel(m.text)}`.trim() }[m.type] || m.text;
+  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}`, location: `分享了位置 📍 ${locationLabel(m.text)}`.trim(), call: callPreview(m.text) }[m.type] || m.text;
 }
 function sendPush(sub, payload) {
   return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: 24 * 3600, urgency: 'high' })
@@ -1322,6 +1322,171 @@ const wsHandlers = {
   },
 };
 
+// ───────────────────────── 語音／視訊通話 ─────────────────────────
+// 聲音和畫面由兩台裝置用 WebRTC 直接傳送；伺服器只轉送連線訊號、管理響鈴與通話紀錄。
+// 直連不通時（約一兩成的網路）要靠 TURN 轉接，這裡向 Cloudflare 申請短期憑證。
+const TURN_KEY_ID = process.env.CF_TURN_KEY_ID || '';
+const TURN_TOKEN = process.env.CF_TURN_KEY_API_TOKEN || '';
+const STUN_ONLY = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+let iceCache = null;
+async function iceServers() {
+  if (!TURN_KEY_ID || !TURN_TOKEN) return STUN_ONLY;
+  if (iceCache && iceCache.exp > Date.now()) return iceCache.servers;
+  const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(TURN_KEY_ID)}/credentials/`;
+  const req = (path) => fetch(base + path, {
+    method: 'POST', signal: AbortSignal.timeout(6000),
+    headers: { Authorization: 'Bearer ' + TURN_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ttl: 6 * 3600 }),
+  });
+  try {
+    let r = await req('generate-ice-servers');
+    if (r.status === 404) r = await req('generate');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const list = [].concat(d.iceServers || [])
+      // 瀏覽器會擋 53 埠，拿掉避免拖慢連線
+      .map((x) => ({ ...x, urls: [].concat(x.urls || []).filter((u) => !/:53(\?|$)/.test(u)) }))
+      .filter((x) => x.urls.length);
+    if (!list.length) throw new Error('回傳內容沒有可用的伺服器');
+    iceCache = { servers: list, exp: Date.now() + 3 * 3600e3 };
+    return list;
+  } catch (e) {
+    console.warn('取得 Cloudflare TURN 憑證失敗：', e.message);
+    return STUN_ONLY;
+  }
+}
+route('GET', '/api/ice', async () => ({ iceServers: await iceServers(), turn: !!(TURN_KEY_ID && TURN_TOKEN) }));
+
+const calls = new Map();      // callId → 通話狀態
+const userCall = new Map();   // userId → 正在進行／響鈴中的 callId
+const RING_MS = 45000;        // 響鈴多久沒接就算未接
+const REJOIN_MS = 20000;      // 通話中網路斷線，等多久重新連上
+const CALL_STATUS = { ended: 1, missed: 1, rejected: 1, cancelled: 1, busy: 1, failed: 1 };
+
+function callPreview(text) {
+  let d = {};
+  try { d = JSON.parse(text); } catch { /* ignore */ }
+  const kind = d.video ? '視訊' : '語音';
+  if (d.status === 'ended') return `${d.video ? '🎥' : '📞'} ${kind}通話 ${Math.floor((d.duration || 0) / 60)}:${String((d.duration || 0) % 60).padStart(2, '0')}`;
+  return `${d.video ? '🎥' : '📞'} 未接${kind}來電`;
+}
+function sendToWs(ws, obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+function callOf(uid, d) {
+  const c = calls.get(String(d.callId || ''));
+  return c && (c.caller === uid || c.callee === uid) ? c : null;
+}
+function boundWs(c, uid) { return uid === c.caller ? c.callerWs : c.calleeWs; }
+
+function finishCall(c, status) {
+  if (!calls.has(c.id)) return;
+  calls.delete(c.id);
+  clearTimeout(c.ringTimer); clearTimeout(c.graceTimer);
+  if (userCall.get(c.caller) === c.id) userCall.delete(c.caller);
+  if (userCall.get(c.callee) === c.id) userCall.delete(c.callee);
+  const final = c.answeredAt ? 'ended' : status;
+  const ev = { type: 'call_end', callId: c.id, status: final };
+  sendToUser(c.caller, ev); sendToUser(c.callee, ev);
+  const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
+  const missed = final === 'missed' || final === 'cancelled' || final === 'busy';
+  // 聊天室留一筆通話紀錄；未接來電才推播通知，其他情況直接標為已讀
+  const msg = postMessage(c.chatId, c.caller, 'call', JSON.stringify({ video: c.video, status: final, duration }), null, null, { push: missed });
+  if (!missed) {
+    q('UPDATE chat_members SET last_read_id = ? WHERE chat_id = ? AND user_id = ? AND last_read_id < ?').run(msg.id, c.chatId, c.callee, msg.id);
+    broadcastChat(c.chatId, { type: 'read', chatId: c.chatId, userId: c.callee, lastReadId: msg.id });
+  }
+}
+
+function pushCall(c) {
+  try {
+    const caller = getUser(c.caller);
+    const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(c.callee, c.caller)?.nickname;
+    const payload = {
+      title: nick || caller.display_name, body: c.video ? '🎥 視訊來電，點一下接聽' : '📞 語音來電，點一下接聽',
+      icon: caller.avatar || '/icon-192.png', chatId: c.chatId, tag: 'call-' + c.id, call: true,
+    };
+    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload).catch(() => {});
+    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) sendApns(dev, payload).catch(() => {});
+  } catch (e) { console.error(e); }
+}
+const inviteEvent = (c) => ({ type: 'call_invite', callId: c.id, chatId: c.chatId, from: c.caller, video: c.video });
+
+Object.assign(wsHandlers, {
+  call_invite(uid, d, ws) {
+    const chatId = Number(d.chatId);
+    const fail2 = (message) => sendToWs(ws, { type: 'call_error', ref: d.ref, message });
+    if (!isMember(uid, chatId)) return fail2('找不到聊天室');
+    if (q('SELECT type FROM chats WHERE id = ?').get(chatId)?.type !== 'direct') return fail2('目前只支援一對一通話');
+    const peer = memberIds(chatId).find((id) => id !== uid);
+    if (!peer) return fail2('對方已刪除帳號，無法通話');
+    if (hasBlocked(uid, peer) || hasBlocked(peer, uid)) return fail2('目前無法撥打給對方');
+    if (userCall.has(uid)) return fail2('你已經在通話中');
+    const c = { id: crypto.randomBytes(9).toString('hex'), chatId, caller: uid, callee: peer, video: !!d.video, callerWs: ws, calleeWs: null, createdAt: Date.now() };
+    calls.set(c.id, c); userCall.set(uid, c.id);
+    sendToWs(ws, { type: 'call_created', callId: c.id, ref: d.ref });
+    if (userCall.has(peer)) return finishCall(c, 'busy');
+    userCall.set(peer, c.id);
+    sendToUser(peer, inviteEvent(c));
+    c.ringTimer = setTimeout(() => finishCall(c, 'missed'), RING_MS);
+    setImmediate(() => pushCall(c));
+  },
+  call_accept(uid, d, ws) {
+    const c = callOf(uid, d);
+    if (!c || uid !== c.callee || c.answeredAt) return;
+    c.answeredAt = Date.now(); c.calleeWs = ws;
+    clearTimeout(c.ringTimer);
+    sendToWs(c.callerWs, { type: 'call_accepted', callId: c.id });
+    // 同一個帳號的其他裝置停止響鈴
+    for (const other of online.get(uid) || []) if (other !== ws) sendToWs(other, { type: 'call_taken', callId: c.id });
+  },
+  call_reject(uid, d) {
+    const c = callOf(uid, d);
+    if (c && uid === c.callee && !c.answeredAt) finishCall(c, 'rejected');
+  },
+  call_hangup(uid, d) {
+    const c = callOf(uid, d);
+    if (!c) return;
+    finishCall(c, c.answeredAt ? 'ended' : uid === c.caller ? 'cancelled' : 'rejected');
+  },
+  call_failed(uid, d) {
+    const c = callOf(uid, d);
+    if (c) finishCall(c, 'failed');
+  },
+  call_connected(uid, d) {
+    const c = callOf(uid, d);
+    if (c && c.answeredAt && !c.connectedAt) c.connectedAt = Date.now();
+  },
+  call_signal(uid, d, ws) {
+    const c = callOf(uid, d);
+    if (!c || !c.answeredAt || boundWs(c, uid) !== ws) return;
+    const data = d.data;
+    if (!data || typeof data !== 'object' || JSON.stringify(data).length > 30000) return;
+    const peer = uid === c.caller ? c.callee : c.caller;
+    sendToWs(boundWs(c, peer), { type: 'call_signal', callId: c.id, data });
+  },
+  // 通話中網路斷線又連上：把新的連線綁回這通電話
+  call_rejoin(uid, d, ws) {
+    const c = callOf(uid, d);
+    if (!c) return sendToWs(ws, { type: 'call_end', callId: String(d.callId || ''), status: 'ended' });
+    if (uid === c.caller) c.callerWs = ws; else if (c.answeredAt) c.calleeWs = ws; else return;
+    clearTimeout(c.graceTimer); c.graceTimer = null;
+    const peer = uid === c.caller ? c.callee : c.caller;
+    sendToWs(boundWs(c, peer), { type: 'call_peer_back', callId: c.id });
+  },
+});
+function callOnConnect(uid, ws) {
+  const c = calls.get(userCall.get(uid));
+  if (c && c.callee === uid && !c.answeredAt) sendToWs(ws, inviteEvent(c));
+}
+function callOnSocketClose(uid, ws) {
+  const c = calls.get(userCall.get(uid));
+  if (!c || boundWs(c, uid) !== ws) return;
+  if (uid === c.caller) c.callerWs = null; else c.calleeWs = null;
+  const peer = uid === c.caller ? c.callee : c.caller;
+  sendToWs(boundWs(c, peer), { type: 'call_peer_away', callId: c.id });
+  clearTimeout(c.graceTimer);
+  c.graceTimer = setTimeout(() => finishCall(c, c.answeredAt ? 'ended' : 'cancelled'), REJOIN_MS);
+}
+
 wss.on('connection', (ws, req) => {
   const token = new URL(req.url, 'http://localhost').searchParams.get('token') || '';
   const s = q('SELECT user_id FROM sessions WHERE token = ?').get(token);
@@ -1334,19 +1499,21 @@ wss.on('connection', (ws, req) => {
   if (first) online.set(uid, new Set());
   online.get(uid).add(ws);
   if (first) setPresence(uid, true);
+  callOnConnect(uid, ws);
 
   ws.on('message', (raw) => {
     let d;
     try { d = JSON.parse(raw); } catch { return; }
     const fn = wsHandlers[d && d.type];
     if (!fn) return;
-    try { fn(uid, d); } catch (e) { console.error(e); ws.send(JSON.stringify({ type: 'error', message: '操作失敗' })); }
+    try { fn(uid, d, ws); } catch (e) { console.error(e); ws.send(JSON.stringify({ type: 'error', message: '操作失敗' })); }
   });
   ws.on('close', () => {
     const set = online.get(uid);
     if (!set) return;
     set.delete(ws);
     if (set.size === 0) { online.delete(uid); setPresence(uid, false); }
+    callOnSocketClose(uid, ws);
   });
 });
 
@@ -1364,4 +1531,5 @@ server.listen(PORT, () => {
   if (INVITE_CODE) console.log('   註冊需要邀請碼');
   if (!ALLOW_REGISTER) console.log('   已關閉公開註冊');
   console.log(apns.enabled ? `   Apple 推播（APNs）已啟用：${apns.bundleId}` : '   Apple 推播（APNs）未設定，iOS App 收不到推播');
+  console.log(TURN_KEY_ID && TURN_TOKEN ? '   通話轉接（Cloudflare TURN）已啟用' : '   通話轉接（TURN）未設定：多數網路可以通話，部分行動網路可能連不上');
 });
