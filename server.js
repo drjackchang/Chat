@@ -1650,7 +1650,7 @@ function finishCall(c, status) {
   sendToUser(c.caller, ev); sendToUser(c.callee, ev);
   const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
   // 方便從 NAS 的容器日誌判斷通話卡在哪一步：有沒有響鈴、有沒有接、有沒有連上
-  console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒｜轉送 SDP ${c.sig?.sdp || 0}、候選 ${c.sig?.ice || 0}${c.sig?.dropped.length ? '｜丟棄：' + c.sig.dropped.join('、') : ''}`);
+  console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒｜轉送 SDP ${c.sig?.sdp || 0}、候選 ${c.sig?.ice || 0}${c.sig?.dropped.length ? '｜丟棄：' + c.sig.dropped.join('、') : ''}${c.stats ? '｜品質 ' + Object.entries(c.stats).map(([k, v]) => k + ' ' + v).join('；') : ''}`);
   const missed = final === 'missed' || final === 'cancelled' || final === 'busy';
   // 聊天室留一筆通話紀錄；未接來電才推播通知，其他情況直接標為已讀
   const msg = postMessage(c.chatId, c.caller, 'call', JSON.stringify({ video: c.video, status: final, duration }), null, null, { push: missed });
@@ -1716,6 +1716,15 @@ Object.assign(wsHandlers, {
     const c = callOf(uid, d);
     if (d.diag) console.log('通話失敗診斷：' + String(d.diag).replace(/[\r\n]/g, ' ').slice(0, 300));
     if (c) finishCall(c, 'failed');
+  },
+  // 通話品質（前端每 15 秒回報一次），只留最新一筆，寫進通話紀錄的日誌
+  call_stats(uid, d) {
+    const c = callOf(uid, d);
+    const x = d.stats;
+    if (!c || !x || typeof x !== 'object') return;
+    const num = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : '?');
+    const pathName = String(x.path || '?').replace(/[^a-z?-]/gi, '').slice(0, 20);
+    (c.stats ||= {})[uid === c.caller ? '撥出方' : '接聽方'] = `${pathName} 延遲${num(x.rtt)}ms 掉包${num(x.loss)}% 抖動${num(x.jitter)}ms 緩衝${num(x.buffer)}ms`;
   },
   call_connected(uid, d) {
     const c = callOf(uid, d);

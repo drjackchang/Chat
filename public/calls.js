@@ -112,7 +112,7 @@ async function createPeer(c) {
     if (CALL.cur !== c) return;
     if (pc.iceConnectionState === 'failed' && !c.startedAt) callFailed(c, 'ice-failed');
     if ((pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') && pc.connectionState === undefined && c.state !== 'active') {
-      c.state = 'active'; c.startedAt = Date.now(); wsSend({ type: 'call_connected', callId: c.id }); renderCallUI();
+      onCallActive(c); renderCallUI();
     }
   };
   pc.onconnectionstatechange = () => {
@@ -120,12 +120,20 @@ async function createPeer(c) {
     const st = pc.connectionState;
     if (st === 'connected') {
       clearTimeout(c.connectTimer);
-      if (c.state !== 'active') { c.state = 'active'; c.startedAt = Date.now(); wsSend({ type: 'call_connected', callId: c.id }); }
+      if (c.state !== 'active') onCallActive(c);
       c.weak = false; renderCallUI();
     } else if (st === 'disconnected') { c.weak = true; renderCallUI(); }
     else if (st === 'failed') callFailed(c, 'failed');
   };
   return pc;
+}
+function onCallActive(c) {
+  c.state = 'active'; c.startedAt = Date.now();
+  wsSend({ type: 'call_connected', callId: c.id });
+  clearInterval(c.statsTimer);
+  setTimeout(() => sampleCallStats(c), 4000);
+  c.statsTimer = setInterval(() => sampleCallStats(c), 15000);
+  detectOutputs(c);
 }
 const candType = (line) => (/ typ (\w+)/.exec(line || '') || [])[1] || '?';
 // 連線失敗：告訴伺服器卡在哪裡（記在 NAS 日誌），方便判斷是網路擋住還是程式問題
@@ -222,7 +230,7 @@ function endCallLocal() {
   const c = CALL.cur;
   if (!c) return;
   CALL.cur = null;
-  clearTimeout(c.connectTimer);
+  clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
   stopTone();
   clearInterval(c.clock);
   try { c.pc?.close(); } catch { /* ignore */ }
@@ -299,6 +307,48 @@ function attachRemote() {
 function ctrlBtn(ic, label, fn, cls = '') {
   return h('button', { class: 'call-btn ' + cls, onclick: fn, 'aria-label': label }, h('span', { class: 'call-ic' }, icon(ic)), h('em', {}, label));
 }
+// ── 擴音／聽筒：只有瀏覽器能選擇輸出裝置時才顯示（多數手機瀏覽器不行，聲音由系統決定）
+async function detectOutputs(c) {
+  const el = c.video ? c.els?.remoteV : c.els?.remoteA;
+  if (!el?.setSinkId || !navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId);
+    const ear = outs.find((d) => /earpiece|receiver|handset|聽筒/i.test(d.label));
+    const spk = outs.find((d) => /speaker|揚聲|擴音/i.test(d.label));
+    if (ear && spk) { c.outputs = [ear, spk]; c.speaker = !c.video ? false : true; await el.setSinkId((c.speaker ? spk : ear).deviceId); renderCallUI(); }
+  } catch { /* 不支援就不顯示 */ }
+}
+async function toggleSpeaker() {
+  const c = CALL.cur; if (!c?.outputs) return;
+  c.speaker = !c.speaker;
+  const el = c.video ? c.els.remoteV : c.els.remoteA;
+  try { await el.setSinkId(c.outputs[c.speaker ? 1 : 0].deviceId); } catch { c.speaker = !c.speaker; }
+  renderCallUI();
+}
+// ── 通話品質：定期回報給伺服器（直連或轉接、延遲、掉包），寫在 NAS 日誌方便判斷
+async function sampleCallStats(c) {
+  if (CALL.cur !== c || !c.pc || c.state !== 'active') return;
+  try {
+    const st = await c.pc.getStats();
+    let pair = null;
+    st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); });
+    if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pair ||= r; });
+    let lost = 0, recv = 0, jitter = 0, buffer = 0;
+    st.forEach((r) => {
+      if (r.type === 'inbound-rtp' && r.kind === 'audio') {
+        lost = r.packetsLost || 0; recv = r.packetsReceived || 0; jitter = Math.round((r.jitter || 0) * 1000);
+        if (r.jitterBufferEmittedCount) buffer = Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000);
+      }
+    });
+    const stats = {
+      path: pair ? `${st.get(pair.localCandidateId)?.candidateType || '?'}-${st.get(pair.remoteCandidateId)?.candidateType || '?'}` : '?',
+      rtt: pair?.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null,
+      loss: recv + lost ? Math.round((lost / (recv + lost)) * 1000) / 10 : 0, jitter, buffer,
+    };
+    wsSend({ type: 'call_stats', callId: c.id, stats });
+  } catch { /* ignore */ }
+}
+
 function renderCallUI() {
   const c = CALL.cur; if (!c?.els) return;
   const kind = c.video ? '視訊' : '語音';
@@ -313,11 +363,14 @@ function renderCallUI() {
       ctrlBtn(c.video ? 'video' : 'phone', '接聽', acceptCall, 'accept'));
     return;
   }
-  c.els.ctrls.replaceChildren(
+  // replaceChildren 會把 null 印成文字「null」，所以先濾掉不顯示的按鈕
+  c.els.ctrls.replaceChildren(...[
     ctrlBtn(c.micOn ? 'mic' : 'micOff', c.micOn ? '靜音' : '取消靜音', toggleMic, c.micOn ? '' : 'on'),
+    c.outputs?.length > 1 ? ctrlBtn('volume', c.speaker ? '擴音' : '聽筒', toggleSpeaker, c.speaker ? 'on' : '') : null,
     c.video ? ctrlBtn(c.camOn ? 'video' : 'videoOff', c.camOn ? '關鏡頭' : '開鏡頭', toggleCam, c.camOn ? '' : 'on') : null,
     c.video ? ctrlBtn('refresh', '翻轉', flipCam) : null,
-    ctrlBtn('phoneOff', c.state === 'active' ? '掛斷' : '取消', hangUp, 'end'));
+    ctrlBtn('phoneOff', c.state === 'active' ? '掛斷' : '取消', hangUp, 'end'),
+  ].filter(Boolean));
 }
 
 // ── 聊天室裡的通話紀錄
