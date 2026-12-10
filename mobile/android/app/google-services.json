@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "20544764208",
+    "project_id": "lian-672ec",
+    "storage_bucket": "lian-672ec.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:20544764208:android:95ea1cc577c895eee7b0f5",
+        "android_client_info": {
+          "package_name": "com.drjackchang.lian"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBIlMtBIXFHhAfl0hbzBiCjJV8mZTP4FTQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
