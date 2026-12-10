@@ -171,6 +171,10 @@ async function adminOverview(body) {
       stat(fmtSize(o.uploadBytes), '檔案空間'),
       stat(fmtSize(o.dbBytes), '資料庫'),
       stat(o.banned, '停權帳號', null, () => { ADM.tab = 'users'; ADM.redrawTabs(); drawAdminTab(body); })),
+    h('div', { class: 'card admin-tip' }, h('h4', {}, '通話轉接（TURN）'),
+      h('p', {}, o.turn?.state === 'ok' ? '✅ 已啟用：行動網路之間也能通話。'
+        : o.turn?.state === 'error' ? `⚠️ 已填金鑰，但向 Cloudflare 取得憑證失敗（${o.turn.error || '未知原因'}）。請確認 Turn Token ID 和 API Token 沒有貼錯。`
+          : '❌ 未設定：部分行動網路會出現「連不上對方」。請照 NAS-SETUP.md 的「通話轉接」設定 CF_TURN_KEY_ID 與 CF_TURN_KEY_API_TOKEN。')),
     h('div', { class: 'card admin-tip' }, h('h4', {}, '上架提醒'),
       h('p', {}, 'App Store 與 Google Play 要求有使用者產生內容的 App：提供檢舉與封鎖、在 24 小時內處理檢舉、移除違規內容並停權違規者。這些都可以在這裡完成。')));
 }

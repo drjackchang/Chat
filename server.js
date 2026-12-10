@@ -907,7 +907,7 @@ function dirBytes(dir) {
   try { for (const f of fs.readdirSync(dir)) { try { total += fs.statSync(path.join(dir, f)).size; } catch { /* ignore */ } } } catch { /* ignore */ }
   return total;
 }
-route('GET', '/api/admin/overview', ({ user }) => {
+route('GET', '/api/admin/overview', async ({ user }) => {
   requireAdmin(user);
   const n = (sql, ...a) => q(sql).get(...a).n;
   const dbFile = path.join(DATA_DIR, 'linkup.db');
@@ -922,6 +922,7 @@ route('GET', '/api/admin/overview', ({ user }) => {
     openReports: n("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'"),
     uploadBytes: dirBytes(UPLOAD_DIR),
     dbBytes: (() => { try { return fs.statSync(dbFile).size + (fs.existsSync(dbFile + '-wal') ? fs.statSync(dbFile + '-wal').size : 0); } catch { return 0; } })(),
+    turn: await turnStatus(),
   };
 });
 route('GET', '/api/admin/reports', ({ user, query }) => {
@@ -1390,8 +1391,16 @@ async function iceServers() {
     return list;
   } catch (e) {
     console.warn('取得 Cloudflare TURN 憑證失敗：', e.message);
+    turnError = e.message;
     return STUN_ONLY;
   }
+}
+let turnError = '';
+// 管理後台顯示：通話轉接有沒有設定、能不能用
+async function turnStatus() {
+  if (!TURN_KEY_ID || !TURN_TOKEN) return { state: 'off' };
+  const list = await iceServers();
+  return list === STUN_ONLY ? { state: 'error', error: turnError } : { state: 'ok' };
 }
 route('GET', '/api/ice', async () => ({ iceServers: await iceServers(), turn: !!(TURN_KEY_ID && TURN_TOKEN) }));
 
