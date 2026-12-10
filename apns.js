@@ -6,7 +6,7 @@
  * 需要的環境變數：
  *   APNS_KEY_ID     金鑰 ID（10 碼，在 Apple Developer → Keys 看得到）
  *   APNS_TEAM_ID    Team ID（10 碼）
- *   APNS_BUNDLE_ID  App 的 Bundle ID，例如 com.example.linkup
+ *   APNS_BUNDLE_ID  App 的 Bundle ID，例如 com.example.lian
  *   APNS_KEY_FILE   .p8 檔的路徑（或用 APNS_KEY 直接放檔案內容）
  */
 const http2 = require('http2');

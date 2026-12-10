@@ -1,6 +1,6 @@
-# LinkUp — 自架、完全由你掌控的通訊軟體
+# Lian — 自架、完全由你掌控的通訊軟體
 
-LinkUp 是一套可以取代 LINE 的即時通訊系統。它架在你自己的伺服器上，所有訊息、照片和檔案都存放在你的主機裡，沒有廣告，也不會被分析資料。
+Lian 是一套可以取代 LINE 的即時通訊系統。它架在你自己的伺服器上，所有訊息、照片和檔案都存放在你的主機裡，沒有廣告，也不會被分析資料。
 
 ## 功能
 
@@ -57,7 +57,7 @@ docker compose up -d --build
 | `INVITE_CODE` | （空） | 設定後，註冊時必須輸入此邀請碼 |
 | `ALLOW_REGISTER` | `true` | 設為 `false` 即關閉註冊 |
 | `MAX_UPLOAD_MB` | 50 | 單一檔案上限 |
-| `SERVER_NAME` | LinkUp | 顯示的伺服器名稱 |
+| `SERVER_NAME` | Lian | 顯示的伺服器名稱 |
 | `OPERATOR_NAME` | 同 `SERVER_NAME` | 營運者名稱，會顯示在隱私權政策和服務條款 |
 | `CONTACT_EMAIL` | （空） | 聯絡信箱，會顯示在設定頁和法律頁面。**上架時必填** |
 | `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |

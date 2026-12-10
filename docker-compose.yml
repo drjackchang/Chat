@@ -7,7 +7,7 @@ services:
     volumes:
       - ./data:/data
     environment:
-      SERVER_NAME: "LinkUp"
+      SERVER_NAME: "Lian"
       # 設定後，註冊時必須輸入邀請碼（建議開啟，只讓你邀請的人加入）
       INVITE_CODE: ""
       # 全部人都註冊完後可改為 "false" 關閉註冊
@@ -20,5 +20,5 @@ services:
       # iOS App 的 Apple 推播（設定方式見 mobile/README.md）。把 .p8 金鑰放進 data/ 資料夾
       # APNS_KEY_ID: "XXXXXXXXXX"
       # APNS_TEAM_ID: "YYYYYYYYYY"
-      # APNS_BUNDLE_ID: "com.drjackchang.linkup"
+      # APNS_BUNDLE_ID: "com.drjackchang.lian"
       # APNS_KEY_FILE: "/data/AuthKey_XXXXXXXXXX.p8"

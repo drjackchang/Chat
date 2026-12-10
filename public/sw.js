@@ -1,6 +1,6 @@
-// LinkUp Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'linkup-v7';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/icon.svg', '/manifest.webmanifest'];
+// Lian Service Worker：離線快取 + Web Push 推播通知
+const CACHE = 'lian-v8';
+const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -28,13 +28,13 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
   e.waitUntil((async () => {
     if (typeof d.badge === 'number' && self.navigator.setAppBadge) self.navigator.setAppBadge(d.badge).catch(() => {});
-    // 使用者正在看 LinkUp 時不跳通知（App 內會即時顯示）；測試通知例外
+    // 使用者正在看 Lian 時不跳通知（App 內會即時顯示）；測試通知例外
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (!d.test && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
-    await self.registration.showNotification(d.title || 'LinkUp', {
+    await self.registration.showNotification(d.title || 'Lian', {
       body: d.body || '你有一則新訊息',
-      icon: d.icon || '/icon.svg',
-      badge: '/icon.svg',
+      icon: d.icon || '/icon-192.png',
+      badge: '/icon-192.png',
       tag: d.tag || 'linkup',
       renotify: true,
       data: { chatId: d.chatId || null },

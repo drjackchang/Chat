@@ -2,8 +2,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// 只要改 linkup.config.json（伺服器網址、Bundle ID、App 名稱），再執行 npx cap sync ios
-const app = JSON.parse(readFileSync(join(__dirname, 'linkup.config.json'), 'utf8'));
+// 只要改 lian.config.json（伺服器網址、Bundle ID、App 名稱），再執行 npx cap sync ios
+const app = JSON.parse(readFileSync(join(__dirname, 'lian.config.json'), 'utf8'));
 const url = String(app.serverUrl).replace(/\/+$/, '');
 
 const config: CapacitorConfig = {
@@ -17,7 +17,7 @@ const config: CapacitorConfig = {
   },
   ios: {
     contentInset: 'never',
-    backgroundColor: '#eef0f3',
+    backgroundColor: '#07080d',
     limitsNavigationsToAppBoundDomains: false,
   },
   plugins: {

@@ -1,4 +1,4 @@
-/* ═══════════════ LinkUp · 晴 ═══════════════
+/* ═══════════════ Lian · 清爽 ═══════════════
  * 清爽、俐落、像原生 App：系統黑體、冷灰底、白色卡片、實心圓角氣泡。
  * 深色導覽列 + 一個主色，不用漸層、不用毛玻璃、不用紙紋。
  */
@@ -717,3 +717,6 @@ mark { background: color-mix(in srgb, #ffcf33 50%, transparent); color: inherit;
   .stats { grid-template-columns: 1fr 1fr; }
   .report-reasons { grid-template-columns: 1fr; }
 }
+
+/* 極光背景只在霓光風顯示 */
+.aurora { display: none; }

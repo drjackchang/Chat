@@ -1,5 +1,5 @@
 # Synology NAS（Container Manager）+ Cloudflare Tunnel 部署
-# 用法：在 Container Manager →「專案」→ 新增，路徑選 LinkUp 資料夾，貼上本檔內容
+# 用法：在 Container Manager →「專案」→ 新增，路徑選 Lian 資料夾，貼上本檔內容
 # 並在同資料夾建立 .env，內容：TUNNEL_TOKEN=你在 Cloudflare 取得的 Tunnel Token
 services:
   linkup:
@@ -12,7 +12,7 @@ services:
     volumes:
       - ./data:/data
     environment:
-      SERVER_NAME: "LinkUp"
+      SERVER_NAME: "Lian"
       INVITE_CODE: "請改成你自己的邀請碼"
       ALLOW_REGISTER: "true"
       MAX_UPLOAD_MB: "50"
@@ -23,7 +23,7 @@ services:
       # iOS App 的 Apple 推播（設定方式見 mobile/README.md）。把 .p8 金鑰放進 data/ 資料夾
       # APNS_KEY_ID: "XXXXXXXXXX"
       # APNS_TEAM_ID: "YYYYYYYYYY"
-      # APNS_BUNDLE_ID: "com.drjackchang.linkup"
+      # APNS_BUNDLE_ID: "com.drjackchang.lian"
       # APNS_KEY_FILE: "/data/AuthKey_XXXXXXXXXX.p8"
 
   # Cloudflare Tunnel：不用開路由器 port、不暴露家裡 IP，自動 HTTPS

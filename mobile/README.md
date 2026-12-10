@@ -1,6 +1,6 @@
-# LinkUp iOS App
+# Lian iOS App
 
-這個資料夾是 LinkUp 的 iOS App。它用 [Capacitor](https://capacitorjs.com) 做外殼，**打開後直接載入你自架的 LinkUp 伺服器**，所以：
+這個資料夾是 Lian 的 iOS App。它用 [Capacitor](https://capacitorjs.com) 做外殼，**打開後直接載入你自架的 Lian 伺服器**，所以：
 
 - 改了網頁（介面、功能）只要更新伺服器，**不必重新送審**。
 - App 會用 Apple 原生推播（APNs），不需要「加入主畫面」，iOS 16 以上都能收到通知。
@@ -9,11 +9,11 @@
 
 | 檔案 | 用途 |
 |---|---|
-| `linkup.config.json` | **你只需要改這個**：伺服器網址、Bundle ID、App 名稱 |
+| `lian.config.json` | **你只需要改這個**：伺服器網址、Bundle ID、App 名稱 |
 | `capacitor.config.ts` | Capacitor 設定，會讀取上面的檔案 |
 | `www/offline.html` | 連不上伺服器時顯示的頁面 |
 | `ios/` | Xcode 專案（Swift Package Manager，不需要 CocoaPods） |
-| `assets/` | 圖示和啟動畫面的原始 SVG |
+| `assets/` | 圖示原始檔（1024 PNG） |
 
 ---
 
@@ -26,18 +26,18 @@
 
 ## 二、設定 App
 
-1. 編輯 `linkup.config.json`：
+1. 編輯 `lian.config.json`：
 
    ```json
    {
      "serverUrl": "https://chat.你的網域.com",
-     "appId": "com.你的名字.linkup",
-     "appName": "LinkUp"
+     "appId": "com.你的名字.lian",
+     "appName": "Lian"
    }
    ```
 
    - `serverUrl`：你的伺服器網址，一定要是 https。
-   - `appId`：Bundle ID，全世界不能跟別人重複。預設是 `com.drjackchang.linkup`。
+   - `appId`：Bundle ID，全世界不能跟別人重複。預設是 `com.drjackchang.lian`。
    - `appName`：顯示在主畫面圖示下方的名稱。
 
 2. 安裝套件並同步到 Xcode：
@@ -49,19 +49,19 @@
    npx cap open ios      # 打開 Xcode
    ```
 
-   以後每次改了 `linkup.config.json`，都要再執行一次 `npx cap sync ios`。
+   以後每次改了 `lian.config.json`，都要再執行一次 `npx cap sync ios`。
 
 ## 三、在 Xcode 設定簽署
 
 1. 左邊點 **App** 專案，選 **TARGETS → App**，再點 **Signing & Capabilities**。
 2. 勾選 **Automatically manage signing**，Team 選你的開發者帳號。
-3. 確認 **Bundle Identifier** 和 `linkup.config.json` 的 `appId` 一樣。改了 `appId` 後，這裡要手動改成相同的值。
+3. 確認 **Bundle Identifier** 和 `lian.config.json` 的 `appId` 一樣。改了 `appId` 後，這裡要手動改成相同的值。
 4. 確認有 **Push Notifications** 這個 capability。專案已經附上 `App.entitlements`，通常會自動出現；如果沒有，就按「+ Capability」把它加上去。
 
 ## 四、建立 Apple 推播金鑰（只要做一次）
 
 1. 到 [Apple Developer → Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list)，按「+」。
-2. 名稱隨便填，例如 `LinkUp Push`，勾選 **Apple Push Notifications service (APNs)**，然後按 Continue 和 Register。
+2. 名稱隨便填，例如 `Lian Push`，勾選 **Apple Push Notifications service (APNs)**，然後按 Continue 和 Register。
 3. 下載 `AuthKey_XXXXXXXXXX.p8`。**這個檔案只能下載一次，請好好保存。**
 4. 記下兩個值：
    - **Key ID**：這把金鑰的 ID，10 碼。
@@ -77,7 +77,7 @@
    ```yaml
    APNS_KEY_ID: "XXXXXXXXXX"                       # Key ID
    APNS_TEAM_ID: "YYYYYYYYYY"                      # Team ID
-   APNS_BUNDLE_ID: "com.drjackchang.linkup"        # 和 App 的 Bundle ID 相同
+   APNS_BUNDLE_ID: "com.drjackchang.lian"        # 和 App 的 Bundle ID 相同
    APNS_KEY_FILE: "/data/AuthKey_XXXXXXXXXX.p8"
    ```
 
@@ -131,7 +131,7 @@
 
 ## 八、更換圖示或啟動畫面
 
-原始檔是 `assets/icon.svg`（1024×1024，滿版、不透明，這是 App Store 的規定）和 `assets/splash.svg`。改完後要輸出成 PNG，放到這兩個位置：
+圖示原始檔是 `assets/icon.png`（霓光鏈，1024×1024，滿版、不透明，這是 App Store 的規定）。啟動畫面是深色底，中間放圖示。要更換的話，把 PNG 放到這兩個位置：
 
 | 檔案 | 位置 |
 |---|---|
@@ -144,7 +144,7 @@
 |---|---|
 | 打開 App 顯示「暫時連不上伺服器」 | 確認 `serverUrl` 是否正確、伺服器是否正常，以及有沒有執行 `npx cap sync ios` |
 | 設定頁提示「伺服器尚未設定 Apple 推播」 | 伺服器的 `APNS_*` 環境變數沒設好，請看伺服器啟動日誌 |
-| 開了推播，但收不到通知 | 1. 確認 `APNS_BUNDLE_ID` 和 App 的 Bundle ID 完全相同<br>2. 確認 Xcode 有 Push Notifications capability<br>3. 到 iPhone「設定 → 通知 → LinkUp」確認通知已允許 |
+| 開了推播，但收不到通知 | 1. 確認 `APNS_BUNDLE_ID` 和 App 的 Bundle ID 完全相同<br>2. 確認 Xcode 有 Push Notifications capability<br>3. 到 iPhone「設定 → 通知 → Lian」確認通知已允許 |
 | 伺服器日誌出現 `APNs 推播失敗 403 InvalidProviderToken` | Key ID、Team ID 或 `.p8` 檔不對 |
 | 伺服器日誌出現 `APNs 推播失敗 400 DeviceTokenNotForTopic` | `APNS_BUNDLE_ID` 和 App 不一致 |
 | `npx cap` 出現 Node 版本錯誤 | Capacitor 9 需要 Node 24 以上 |

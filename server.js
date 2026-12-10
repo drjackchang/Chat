@@ -1,6 +1,6 @@
 'use strict';
 /**
- * LinkUp — 自架即時通訊伺服器
+ * Lian — 自架即時通訊伺服器
  * 依賴：Node.js >= 22.5（內建 node:sqlite）+ ws
  */
 const http = require('http');
@@ -20,7 +20,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== 'false';
 const INVITE_CODE = process.env.INVITE_CODE || '';
-const SERVER_NAME = process.env.SERVER_NAME || 'LinkUp';
+const SERVER_NAME = process.env.SERVER_NAME || 'Lian';
 const OPERATOR_NAME = process.env.OPERATOR_NAME || SERVER_NAME;
 const CONTACT_EMAIL = process.env.CONTACT_EMAIL || '';
 // Web Push：建議設定成你自己的 Email 或網站網址（Apple 推播服務會檢查）
@@ -1023,8 +1023,8 @@ function pushMessage(chatId, msg) {
       const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(uid, sender.id)?.nickname;
       const name = nick || sender.display_name;
       const payload = preview
-        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}：` : '') + msgPreviewText(msg).slice(0, 200), icon: sender.avatar || '/icon.svg' }
-        : { title: SERVER_NAME, body: '你有一則新訊息', icon: '/icon.svg' };
+        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}：` : '') + msgPreviewText(msg).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
+        : { title: SERVER_NAME, body: '你有一則新訊息', icon: '/icon-192.png' };
       return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
     };
     for (const sub of subs) sendPush(sub, payloadFor(sub.user_id, sub.preview)).catch(() => {});
@@ -1067,7 +1067,7 @@ route('POST', '/api/push/test', async ({ user }) => {
   const subs = q('SELECT * FROM push_subs WHERE user_id = ?').all(user.id);
   const devs = apns.enabled ? q('SELECT * FROM apns_tokens WHERE user_id = ?').all(user.id) : [];
   if (!subs.length && !devs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
-  const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon.svg', test: true };
+  const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon-192.png', test: true };
   const results = await Promise.allSettled([...subs.map((s) => sendPush(s, payload)), ...devs.map((d) => sendApns(d, payload))]);
   return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length + devs.length };
 });

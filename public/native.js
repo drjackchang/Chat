@@ -1,5 +1,5 @@
 'use strict';
-/* ───────────── LinkUp iOS App（Capacitor）整合 ─────────────
+/* ───────────── Lian iOS App（Capacitor）整合 ─────────────
  * 在 App 裡執行時，網頁版的功能換成原生版本：
  *   推播 → Apple 原生推播（APNs）、未讀徽章 → App 圖示數字、下載檔案 → 系統分享／預覽。
  * 在一般瀏覽器裡這個檔案什麼都不做。
@@ -59,7 +59,7 @@ async function nativeEnablePush({ quiet = false } = {}) {
   let perm = await P.checkPermissions();
   if (perm.receive !== 'granted' && perm.receive !== 'denied') perm = await P.requestPermissions();
   if (perm.receive !== 'granted') {
-    if (!quiet) toast('通知權限被關閉了，請到 iPhone「設定 → 通知 → LinkUp」開啟', 6000);
+    if (!quiet) toast('通知權限被關閉了，請到 iPhone「設定 → 通知 → Lian」開啟', 6000);
     return false;
   }
   try {

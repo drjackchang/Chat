@@ -1,8 +1,10 @@
-# LinkUp 開發紀錄
+# Lian 連 開發紀錄
+
+> 2026-12-10 起改名為 **Lian 連**（原名 LinkUp）。功能整理、設計原則與後續規劃見 [`FEATURES.md`](FEATURES.md)。
 
 > 最後更新：2026-12-10 · 程式碼：`drjackchang/chat` 的 `main` 分支
 
-LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存在你自己的伺服器上，例如 Synology NAS 或 VPS，不經過第三方。
+Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存在你自己的伺服器上，例如 Synology NAS 或 VPS，不經過第三方。
 
 ---
 
@@ -18,7 +20,8 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
 | 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 程式完成，待在 Mac 上建置 | 見 git log |
 | 8 | 送審上架（先用 TestFlight） | ⏳ 尚未開始 | — |
-| 9 | 介面改成「清爽現代風」（取代紙本風） | ✅ 完成 | 見 git log |
+| 9 | 介面改成「清爽現代風」 | ✅ 完成 | `8620562` |
+| 10 | 三種風格一鍵切換（清爽／霓光／紙本）、改名 Lian、霓光鏈 Icon | ✅ 完成 | 見 git log |
 
 ---
 
@@ -80,7 +83,7 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 ### 7. iOS App 打包
 - **`mobile/`**：Capacitor 9 的 iOS 專案，使用 Swift Package Manager，不需要 CocoaPods。
   - App 打開後直接載入你的伺服器網址，所以網頁更新不必重新送審。
-  - 只要改 `linkup.config.json`（伺服器網址、Bundle ID、App 名稱）。
+  - 只要改 `lian.config.json`（伺服器網址、Bundle ID、App 名稱）。
 - **原生外掛**：
   - 推播（PushNotifications）
   - App 圖示未讀數（Badge）
@@ -116,6 +119,20 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 - 配色有六種：青綠（預設）、海藍、草綠、橙、莓紅、石墨。頭像和圈子改用明亮色，舊圈子的顏色會自動換成新色。
 - 新圖示：青綠底色上有兩個對話泡泡（網頁、PWA、iOS App 都已更新）。法律頁面和離線頁也一併換色。
 - 截圖：`docs/screenshots/v6-*.png`
+
+### 9. 三種風格切換、改名 Lian、霓光鏈 Icon
+- **三種介面風格**：
+  - 「清爽」，也是預設。
+  - 「霓光」：第一版的極光背景、毛玻璃浮動島嶼、漸層。
+  - 「紙本」：米白紙張、明體、印章式圈子。
+- **切換方式**：左側欄的調色盤按鈕一鍵輪流切換；設定頁「外觀 → 介面風格」也能直接選。每種風格都有淺色與深色模式。
+- **配色**：七組共用，預設「紫藍」與 Icon 一致。霓光風會用第二個顏色做漸層。
+- **實作**：三份獨立樣式表 `style.css`、`theme-neon.css`、`theme-paper.css`。`theme-boot.js` 在畫面出來前先套用使用者選的風格，避免閃一下。
+- **改名 Lian 連**：
+  - 已改：畫面、通知、法律頁面、PWA 名稱、iOS App 名稱，以及 Bundle ID（`com.drjackchang.lian`）。
+  - 沿用舊名：`linkup.db`、瀏覽器的 `linkup.*` 設定鍵、compose 服務名稱。這樣舊使用者不會被登出，也不用搬資料。
+- **霓光鏈 Icon**：已套用到 favicon、PWA 圖示（192／512）、Apple 主畫面圖示、iOS 的 1024 滿版圖示、深色啟動畫面和離線頁。
+- **截圖**：`docs/screenshots/v7-*.png`
 
 ---
 
@@ -168,7 +185,7 @@ LinkUp 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存
 2. 在 Xcode 選擇開發團隊，確認有 Push Notifications capability。
 3. 在 Apple Developer 建立 APNs `.p8` 金鑰，放進伺服器的 `data/`，並在 compose 檔填好 `APNS_*`。
 4. 裝到 iPhone 測試推播、徽章、點通知開啟聊天室。
-5. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 LinkUp）。
+5. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 Lian）。
 
 ### 第 3 步：送審上架
 1. 先在 App Store Connect 建立 App，用 TestFlight 內部測試。

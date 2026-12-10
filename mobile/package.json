@@ -1,8 +1,8 @@
 {
-  "name": "linkup-ios",
+  "name": "lian-ios",
   "private": true,
   "version": "1.0.0",
-  "description": "LinkUp iOS App（Capacitor 外殼，載入你自架的 LinkUp 伺服器）",
+  "description": "Lian iOS App（Capacitor 外殼，載入你自架的 Lian 伺服器）",
   "scripts": {
     "sync": "cap sync ios",
     "open": "cap open ios"

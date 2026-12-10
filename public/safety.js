@@ -110,7 +110,7 @@ function safetySettingsCards() {
       h('a', { class: 'link-row', href: '/privacy.html', target: '_blank', rel: 'noopener' }, icon('shield'), h('span', {}, '隱私權政策'), h('em', {}, '↗')),
       h('a', { class: 'link-row', href: '/terms.html', target: '_blank', rel: 'noopener' }, icon('file'), h('span', {}, '服務條款'), h('em', {}, '↗')),
       c.contactEmail ? h('a', { class: 'link-row', href: 'mailto:' + c.contactEmail }, icon('chat'), h('span', {}, '聯絡管理員'), h('em', {}, c.contactEmail)) : null,
-      h('div', { class: 'about-line' }, `營運者：${c.operatorName || c.name || 'LinkUp'}`)),
+      h('div', { class: 'about-line' }, `營運者：${c.operatorName || c.name || 'Lian'}`)),
   ];
   if (S.me?.role === 'admin') {
     cards.unshift(h('div', { class: 'card admin-entry' }, h('h4', {}, '管理員'),
@@ -137,7 +137,7 @@ function showAdmin(tab) {
     h('div', { class: 'chat-head admin-head' },
       iconBtn('back', closeAdmin, '返回', 'back-btn'),
       h('div', { class: 'admin-badge' }, icon('shield')),
-      h('div', { class: 'title' }, h('div', { class: 'n' }, '管理後台'), h('div', { class: 's' }, `${S.config.name || 'LinkUp'} · ${location.host}`)),
+      h('div', { class: 'title' }, h('div', { class: 'n' }, '管理後台'), h('div', { class: 's' }, `${S.config.name || 'Lian'} · ${location.host}`)),
       iconBtn('refresh', () => drawAdminTab(body), '重新整理')),
     h('div', { class: 'admin-tabs-wrap' }, tabs), body);
   drawAdminTab(body);

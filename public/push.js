@@ -1,5 +1,5 @@
 'use strict';
-/* ───────────── LinkUp 推播通知（Web Push） ───────────── */
+/* ───────────── Lian 推播通知（Web Push） ───────────── */
 
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -10,7 +10,7 @@ const pushActive = () => S.settings.push && pushSupported() && (NATIVE || Notifi
 function pushBlocker() {
   if (NATIVE) return null;
   if (!window.isSecureContext) return '推播需要 HTTPS 連線（或 localhost）。請照 DEPLOY.md 設定 Cloudflare Tunnel 或反向代理。';
-  if (isIOS() && !isStandalone()) return 'iPhone／iPad 請先在 Safari 按「分享 → 加入主畫面」，再從主畫面打開 LinkUp 開啟推播（需 iOS 16.4 以上）。';
+  if (isIOS() && !isStandalone()) return 'iPhone／iPad 請先在 Safari 按「分享 → 加入主畫面」，再從主畫面打開 Lian 開啟推播（需 iOS 16.4 以上）。';
   if (!pushSupported()) return '這個瀏覽器不支援推播通知。';
   return null;
 }
@@ -30,13 +30,13 @@ async function currentPushSub() {
   return reg.pushManager.getSubscription();
 }
 
-/** 請求權限 → 訂閱推播服務 → 把訂閱交給 LinkUp 伺服器 */
+/** 請求權限 → 訂閱推播服務 → 把訂閱交給 Lian 伺服器 */
 async function enablePush({ quiet = false } = {}) {
   if (NATIVE) return nativeEnablePush({ quiet });
   const why = pushBlocker();
   if (why) { if (!quiet) toast(why, 6000); return false; }
   const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (perm !== 'granted') { if (!quiet) toast('通知權限被拒絕，請到瀏覽器（或系統）設定裡允許 LinkUp 通知', 5000); return false; }
+  if (perm !== 'granted') { if (!quiet) toast('通知權限被拒絕，請到瀏覽器（或系統）設定裡允許 Lian 通知', 5000); return false; }
   try {
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = await api('GET', '/api/push/key');

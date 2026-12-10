@@ -1,5 +1,5 @@
 'use strict';
-/* ───────────── LinkUp 前端 ───────────── */
+/* ───────────── Lian 前端 ───────────── */
 
 // ── 基礎工具
 const $ = (s, r = document) => r.querySelector(s);
@@ -47,6 +47,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
+  palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.6-.75 1.6-1.69 0-.43-.17-.84-.44-1.15-.27-.31-.44-.71-.44-1.15 0-.93.75-1.69 1.69-1.69H16c3.31 0 6-2.69 6-6 0-4.96-4.5-8.32-10-8.32z"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
   network: '<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="11" y1="7.3" x2="6.2" y2="15.8"/><line x1="13" y1="7.3" x2="17.8" y2="15.8"/><line x1="7.5" y1="18" x2="16.5" y2="18"/>',
@@ -57,6 +58,7 @@ const ICONS = {
   idcard: '<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8.5" cy="11" r="2.5"/><path d="M4.5 17c.7-1.8 2.2-2.8 4-2.8s3.3 1 4 2.8"/><line x1="15" y1="10" x2="19" y2="10"/><line x1="15" y1="14" x2="18" y2="14"/>',
   group: '<circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2 20c0-3.3 3.1-6 7-6s7 2.7 7 6"/><path d="M16 14.2c3 .2 6 2.2 6 5.8"/>',
 };
+const aurora = () => h('div', { class: 'aurora', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
 const icon = (name) => { const s = h('span', { class: 'icon' }); s.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`; return s; };
 const iconBtn = (name, onclick, title, cls = '') => h('button', { class: 'icon-btn ' + cls, onclick, title, 'aria-label': title }, icon(name));
 
@@ -65,13 +67,28 @@ const EMOJIS = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 �
 const STICKERS = ['😆', '🥰', '😭', '😡', '🤔', '😴', '🥳', '😱', '🙏', '👍', '👌', '🎉', '❤️', '💯', '🔥', '🤣', '😎', '🤗', '🥺', '😤', '🐶', '🐱', '🐻', '🐼', '🐰', '🐧', '🦄', '🌈', '☕', '🍻', '🎂', '💪'];
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const THEMES = [
-  { id: 'teal', name: '青綠', a: '#0f8b7d', d: '#1fa595' },
-  { id: 'blue', name: '海藍', a: '#2563eb', d: '#3b82f6' },
-  { id: 'green', name: '草綠', a: '#16a34a', d: '#22a356' },
-  { id: 'orange', name: '橙', a: '#ea6a1f', d: '#e8772f' },
-  { id: 'rose', name: '莓紅', a: '#e11d63', d: '#e5397a' },
-  { id: 'graphite', name: '石墨', a: '#334155', d: '#64748b' },
+  // a：淺色主色、d：深色主色、b：霓光風的第二個漸層色
+  { id: 'violet', name: '紫藍', a: '#6d3ef0', d: '#8b6cff', b: '#3b82f6' },
+  { id: 'teal', name: '青綠', a: '#0f8b7d', d: '#1fa595', b: '#06b6d4' },
+  { id: 'blue', name: '海藍', a: '#2563eb', d: '#3b82f6', b: '#14b8a6' },
+  { id: 'green', name: '草綠', a: '#16a34a', d: '#22a356', b: '#84cc16' },
+  { id: 'orange', name: '橙', a: '#ea6a1f', d: '#e8772f', b: '#ec4899' },
+  { id: 'rose', name: '莓紅', a: '#e11d63', d: '#e5397a', b: '#f472b6' },
+  { id: 'graphite', name: '石墨', a: '#334155', d: '#64748b', b: '#94a3b8' },
 ];
+// 介面風格：三份獨立的樣式表，切換時直接換掉（theme-boot.js 在載入時先套用，避免閃一下）
+const STYLES = [
+  { id: 'clean', name: '清爽', css: '/style.css', bg: ['#ffffff', '#16191e'] },
+  { id: 'neon', name: '霓光', css: '/theme-neon.css', bg: ['#f6f4fb', '#07080d'] },
+  { id: 'paper', name: '紙本', css: '/theme-paper.css', bg: ['#f4efe4', '#171614'] },
+];
+const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
+function cycleStyle() {
+  const i = STYLES.indexOf(styleOf());
+  S.settings.style = STYLES[(i + 1) % STYLES.length].id; saveSettings();
+  toast('介面風格：' + styleOf().name);
+  if (S.view === 'settings') renderSide();
+}
 const AV_COLORS = ['#f2994a', '#eb5757', '#e0609a', '#9b6be0', '#5b7cf0', '#2d9cdb', '#1fb5a6', '#27ae60', '#c99a2e', '#6b7a8f'];
 
 // ── 狀態
@@ -84,7 +101,7 @@ const S = {
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
-  settings: Object.assign({ theme: 'auto', palette: 'teal', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
+  settings: Object.assign({ theme: 'auto', style: 'clean', palette: 'violet', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
   menu: null,
 };
@@ -177,8 +194,14 @@ function applySettings() {
   root.dataset.theme = dark ? 'dark' : 'light';
   root.dataset.font = S.settings.font;
   const th = THEMES.find((t) => t.id === S.settings.palette) || THEMES[0];
-  root.style.setProperty('--accent', dark ? th.d : th.a);
-  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#16191e' : '#ffffff');
+  const st = styleOf();
+  root.dataset.style = st.id;
+  const link = $('#style-sheet');
+  if (link && link.getAttribute('href') !== st.css) link.setAttribute('href', st.css);
+  // 霓光風兩種模式都用鮮豔的主色加漸層；其他風格深色模式用較亮的主色
+  root.style.setProperty('--accent', st.id === 'neon' ? th.a : dark ? th.d : th.a);
+  root.style.setProperty('--accent2', st.id === 'neon' ? th.b : 'var(--accent)');
+  $('meta[name="theme-color"]')?.setAttribute('content', st.bg[dark ? 1 : 0]);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 
@@ -320,8 +343,8 @@ function renderAuth() {
     ...regOnly,
     h('label', { class: 'field' }, h('span', {}, '密碼'), f.password),
     termsRow, err, submit);
-  root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
-    h('div', { class: 'auth-logo' }, h('img', { src: '/icon.svg', alt: '' }), h('h1', {}, S.config.name || 'LinkUp')),
+  root.replaceChildren(aurora(), h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
+    h('div', { class: 'auth-logo' }, h('img', { src: '/icon-192.png', alt: '' }), h('h1', {}, S.config.name || 'Lian')),
     h('p', { class: 'auth-sub' }, '你的資料，存在你自己的伺服器上。'),
     tabs, form,
     h('div', { class: 'auth-legal' }, h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, '隱私權政策'), '・', h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, '服務條款')))));
@@ -343,17 +366,18 @@ function renderShell() {
     S.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; saveSettings(); renderRail();
     if (S.view === 'settings') renderSide();
   } });
+  R.styleBtn = h('button', { class: 'rail-btn theme-btn style-btn', title: '切換介面風格（清爽／霓光／紙本）', onclick: cycleStyle }, icon('palette'), h('em', {}, '風格'));
   R.railCircles = h('div', { class: 'rail-circles' });
   R.rail = h('nav', { class: 'rail' },
-    h('div', { class: 'rail-logo', title: 'LinkUp' }, h('img', { src: '/icon.svg', alt: '' })),
+    h('div', { class: 'rail-logo', title: 'Lian' }, h('img', { src: '/icon-192.png', alt: '' })),
     R.railBtns.chats, R.railBtns.people,
     h('div', { class: 'rail-sep' }), R.railCircles,
-    h('div', { class: 'spacer' }), R.conn, R.themeBtn, R.railBtns.settings, R.railMe);
+    h('div', { class: 'spacer' }), R.conn, R.styleBtn, R.themeBtn, R.railBtns.settings, R.railMe);
   R.side = h('aside', { class: 'side island' });
   R.main = h('main', { class: 'main island' });
   R.info = h('aside', { class: 'info island hidden' });
   R.shell = h('div', { class: 'shell' }, R.rail, R.side, R.main, R.info);
-  $('#root').replaceChildren(R.shell);
+  $('#root').replaceChildren(aurora(), R.shell);
   renderRail();
   renderWelcome();
 }
@@ -391,7 +415,7 @@ function updateBadges() {
   if (!R.chatsBadge) return;
   R.chatsBadge.textContent = n > 99 ? '99+' : n;
   R.chatsBadge.classList.toggle('hidden', !n);
-  document.title = (n ? `(${n}) ` : '') + (S.config.name || 'LinkUp');
+  document.title = (n ? `(${n}) ` : '') + (S.config.name || 'Lian');
   setAppBadge(n);
 }
 function setConn(ok) { S.connected = ok; R.conn?.classList.toggle('ok', ok); R.conn && (R.conn.title = ok ? '已連線' : '連線中斷，重新連線中…'); }
@@ -559,10 +583,11 @@ function renderSettings() {
         } }, '儲存個人資料')),
       pushSettingsCard(toggle),
       h('div', { class: 'card' }, h('h4', {}, '外觀'),
+        h('div', { class: 'field' }, h('span', {}, '介面風格'), seg('style', STYLES.map((s) => [s.id, s.name]))),
         h('div', { class: 'field' }, h('span', {}, '主題'), seg('theme', [['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']])),
         h('div', { class: 'field' }, h('span', {}, '配色'), h('div', { class: 'palettes' }, THEMES.map((t) =>
           h('button', { class: 'palette' + (S.settings.palette === t.id ? ' on' : ''), onclick: () => { S.settings.palette = t.id; saveSettings(); renderSettings(); } },
-            h('i', { style: { background: t.a } }), t.name)))),
+            h('i', { style: { background: styleOf().id === 'neon' ? `linear-gradient(135deg, ${t.a}, ${t.b})` : t.a } }), t.name)))),
         h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', {}, '字體大小'), seg('font', [['s', '小'], ['m', '中'], ['l', '大']]))),
       h('div', { class: 'card' }, h('h4', {}, '聊天'),
         toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出')),
@@ -572,7 +597,7 @@ function renderSettings() {
           h('button', { class: 'btn', onclick: changePasswordModal }, '變更密碼'),
           h('button', { class: 'btn', onclick: () => logout() }, icon('logout'), ' 登出')),
         h('button', { class: 'link-row danger', onclick: deleteAccountModal }, icon('trash'), h('span', {}, '刪除帳號'), h('em', {}, '永久刪除所有資料'))),
-      h('div', { class: 'empty', style: { padding: '10px' } }, `${S.config.name || 'LinkUp'} · 自架伺服器 · ${location.host}`)));
+      h('div', { class: 'empty', style: { padding: '10px' } }, `${S.config.name || 'Lian'} · 自架伺服器 · ${location.host}`)));
 }
 function changePasswordModal() {
   const oldP = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
@@ -1244,7 +1269,7 @@ function notify(chat, m) {
   ping();
   // 開了推播就交給 Service Worker 跳通知，避免重複
   if (pushActive() || !('Notification' in window) || Notification.permission !== 'granted' || focused) return;
-  const n = new Notification(chatMeta(chat).name, { body: preview(m, chat), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon.svg' });
+  const n = new Notification(chatMeta(chat).name, { body: preview(m, chat), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon-192.png' });
   n.onclick = () => { window.focus(); openChat(chat.id); n.close(); };
 }
 
