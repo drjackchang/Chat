@@ -166,7 +166,7 @@ const EN = {
   '用 AI 做貼圖': 'Make a sticker with AI', 'AI 做貼圖': 'AI sticker', '可愛卡通': 'Cute', '扁平圖示': 'Flat', '手繪塗鴉': 'Doodle',
   '例如：一隻戴墨鏡的柴犬比讚，寫著「讚啦」': 'e.g. A shiba in sunglasses giving a thumbs up, with the words “Nice!”',
   '描述你想要的貼圖：角色、表情、動作，也可以指定要寫的字。': 'Describe your sticker: character, expression, pose — and any words to write on it.',
-  '✨ 產生': '✨ Generate', '🔄 重新產生': '🔄 Regenerate', 'AI 正在畫…（{0} 秒）': 'AI is drawing… ({0}s)', '風格': 'Style',
+  '✨ 產生': '✨ Generate', '🔄 重新產生': '🔄 Regenerate', 'AI 正在畫…（{0} 秒）': 'AI is drawing… ({0}s)', 'AI 正在構思…（{0} 秒）': 'AI is thinking… ({0}s)', '風格': 'Style',
   '喜歡就儲存；不滿意可以改描述或重新產生。': 'Save it if you like it, or tweak the description and regenerate.',
   '先產生一張貼圖': 'Generate a sticker first', '請輸入貼圖描述': 'Please describe the sticker',
   'AI 回傳的圖片無法顯示，換個描述再試一次': 'The AI image can’t be displayed. Try a different description.',

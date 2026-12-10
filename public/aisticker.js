@@ -68,16 +68,37 @@ function aiStickerModal() {
     AIS.last = prompt;
     setBusy(true);
     const started = Date.now();
-    const tick = () => { status.textContent = t(`AI 正在畫…（${Math.round((Date.now() - started) / 1000)} 秒）`); };
+    let phase = 'wait';
+    const tick = () => {
+      const sec = Math.round((Date.now() - started) / 1000);
+      status.textContent = t(phase === 'think' ? `AI 正在構思…（${sec} 秒）` : `AI 正在畫…（${sec} 秒）`);
+    };
+    let shownPartial = '';
+    // 畫到一半的預覽（伺服器每秒更新一次）
+    const showPartial = async (svg) => {
+      if (!svg || svg === shownPartial) return;
+      shownPartial = svg;
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      try {
+        const img = await loadImg(url);
+        if (!st.busy || st.closed) return;
+        const c = composeAiSticker(img, 512, 512, false);
+        c.className = 'ai-result drawing';
+        stage.replaceChildren(c);
+      } catch { /* 還不完整，下一次再畫 */ } finally { URL.revokeObjectURL(url); }
+    };
     tick();
     const timer = setInterval(tick, 1000);
     try {
       const { id } = await api('POST', '/api/ai/sticker', { prompt, style: AIS.style });
       let job;
       while (!st.closed) {
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, 1500));
         job = await api('GET', '/api/ai/sticker/' + id);
         if (job.status !== 'running') break;
+        phase = job.chars ? 'draw' : job.thinking ? 'think' : phase;
+        tick();
+        showPartial(job.partial);
         if (Date.now() - started > 6 * 60e3) throw new Error('AI 伺服器太久沒有回應，請稍後再試');
       }
       if (st.closed) return;

@@ -1412,11 +1412,79 @@ Rules:
 - Reply with exactly one complete SVG document and nothing else: no explanation, no markdown fences.
 - Start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">.
 - Transparent background (no full-size background rectangle). One centered subject filling about 80% of the canvas.
-- Bold dark outlines (stroke-width 8-14), flat bright colors, simple shapes (circle, ellipse, rect, path, polygon). Gradients are OK.
+- Bold dark outlines (stroke-width 8-14), flat bright colors, simple shapes (circle, ellipse, rect, path, polygon). No gradients, filters or <defs>.
 - Show emotion clearly through the face and pose.
 - Only add text if the user explicitly asks for words; then use <text> with font-family="sans-serif", large bold letters with a white stroke.
 - Never use <image>, <script>, <foreignObject>, external links, fonts or CSS imports.
-- Keep it under 120 elements.`;
+- Be compact so it draws fast: at most 40 elements, integer coordinates, short paths, no comments, no ids, no <g> unless needed.
+- Draw back to front: body first, then face details, then text last.
+- Do not think out loud. Start your reply immediately with <svg.`;
+
+// 串流讀取語言模型的回覆：一邊收一邊記錄進度，讓前端看到 AI 畫到哪裡
+async function aiStreamChat(body, onProgress) {
+  const base = cfg.aiBaseUrl();
+  if (!base) throw new Error('管理員還沒設定 AI 伺服器');
+  let r;
+  try {
+    r = await fetch(base + '/chat/completions', { method: 'POST', headers: aiAuthHeaders(), body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.timeout(AI_TIMEOUT) });
+  } catch (e) {
+    if (e.name === 'TimeoutError') throw new Error('AI 伺服器太久沒有回應，請稍後再試');
+    throw new Error('連不上 AI 伺服器，請確認 LM Studio 有開啟伺服器並允許區域網路連線');
+  }
+  if (!r.ok) {
+    const text = await r.text().catch(() => '');
+    let data = null; try { data = JSON.parse(text); } catch { /* ignore */ }
+    throw new Error(`AI 伺服器回應錯誤（${r.status}）：${String(data?.error?.message || data?.error || text).slice(0, 200)}`);
+  }
+  // 伺服器不支援串流時，會直接回一整包 JSON
+  if (!/event-stream/.test(r.headers.get('content-type') || '')) {
+    const data = await r.json().catch(() => null);
+    const msg = data?.choices?.[0]?.message || {};
+    return { content: msg.content || '', reasoning: msg.reasoning_content || msg.reasoning || '' };
+  }
+  const out = { content: '', reasoning: '' };
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for await (const chunk of r.body) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        let d; try { d = JSON.parse(payload); } catch { continue; }
+        const delta = d.choices?.[0]?.delta || {};
+        if (delta.content) out.content += delta.content;
+        if (delta.reasoning_content || delta.reasoning) out.reasoning += delta.reasoning_content || delta.reasoning;
+      }
+      onProgress(out);
+    }
+  } catch (e) {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') throw new Error('AI 伺服器太久沒有回應，請稍後再試');
+    throw e;
+  }
+  return out;
+}
+
+// 還沒寫完的 SVG：切到最後一個完整的標籤，補上還沒關閉的標籤，才能先畫出已完成的部分
+function partialSvg(text) {
+  const start = text.search(/<svg[\s>]/i);
+  if (start < 0) return null;
+  let s = text.slice(start);
+  const lastGt = s.lastIndexOf('>');
+  if (lastGt < 0) return null;
+  s = s.slice(0, lastGt + 1);
+  const stack = [];
+  for (const m of s.matchAll(/<(\/?)([a-zA-Z][\w:-]*)[^>]*?(\/?)>/g)) {
+    if (m[3]) continue;
+    if (m[1]) { const k = stack.lastIndexOf(m[2]); if (k >= 0) stack.length = k; } else stack.push(m[2]);
+  }
+  if (!stack.length) return s;
+  if (stack[stack.length - 1] === 'text') s = s.replace(/<text[^>]*>[^<]*$/, ''), stack.pop();
+  return s + stack.reverse().map((t) => `</${t}>`).join('');
+}
 
 function aiAuthHeaders() {
   const key = process.env.AI_API_KEY;
@@ -1482,13 +1550,18 @@ async function runAiJob(job, prompt, style) {
     let svg = null;
     // 語言模型偶爾會畫壞，最多試兩次
     for (let i = 0; i < 2 && !svg; i++) {
-      const data = await aiFetch('/chat/completions', {
-        model, temperature: 0.8, max_tokens: 8000, stream: false,
+      let lastPreview = 0;
+      const out = await aiStreamChat({
+        model, temperature: 0.7, max_tokens: 6000,
         messages: [{ role: 'system', content: AI_SVG_SYSTEM }, { role: 'user', content: `Draw this sticker: ${desc}` }],
+      }, (o) => {
+        job.thinking = o.reasoning.length; job.chars = o.content.length;
+        // 每秒更新一次預覽
+        if (Date.now() - lastPreview > 1000) { lastPreview = Date.now(); const p = cleanSvg(partialSvg(o.content) || ''); if (p) job.partial = p; }
       });
-      const msg = data?.choices?.[0]?.message || {};
-      svg = cleanSvg(msg.content) || cleanSvg(msg.reasoning_content);
+      svg = cleanSvg(out.content) || cleanSvg(out.reasoning);
     }
+    job.partial = null;
     if (!svg) throw new Error('AI 這次沒有畫出圖，換個描述再試一次');
     job.svg = svg;
     job.status = 'done';
@@ -1515,7 +1588,7 @@ route('POST', '/api/ai/sticker', ({ user, body }) => {
 route('GET', '/api/ai/sticker/:id', ({ user, params }) => {
   const job = aiJobs.get(params.id);
   if (!job || job.userId !== user.id) fail(404, '找不到這個工作');
-  return { status: job.status, svg: job.svg, image: job.image, error: job.error };
+  return { status: job.status, svg: job.svg, image: job.image, error: job.error, partial: job.status === 'running' ? job.partial : undefined, chars: job.chars || 0, thinking: job.thinking || 0 };
 });
 // 管理後台：測試 AI 伺服器並列出可用的模型
 route('POST', '/api/admin/ai/test', async ({ user }) => {
@@ -1566,6 +1639,8 @@ function finishCall(c, status) {
   const ev = { type: 'call_end', callId: c.id, status: final };
   sendToUser(c.caller, ev); sendToUser(c.callee, ev);
   const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
+  // 方便從 NAS 的容器日誌判斷通話卡在哪一步：有沒有響鈴、有沒有接、有沒有連上
+  console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒`);
   const missed = final === 'missed' || final === 'cancelled' || final === 'busy';
   // 聊天室留一筆通話紀錄；未接來電才推播通知，其他情況直接標為已讀
   const msg = postMessage(c.chatId, c.caller, 'call', JSON.stringify({ video: c.video, status: final, duration }), null, null, { push: missed });
