@@ -66,7 +66,8 @@ function syncPush() { if (pushActive()) enablePush({ quiet: true }); }
 async function testPush() {
   try {
     const r = await api('POST', '/api/push/test');
-    toast(r.sent ? `已送出測試通知到 ${r.sent} 台裝置` : '送出失敗，請重新開啟推播再試一次', 4000);
+    const failed = r.failed?.length ? `\n失敗：${r.failed.join('、')}` : '';
+    toast((r.sent ? `已送出測試通知到 ${r.sent}／${r.total} 台裝置` : '送出失敗，請重新開啟推播再試一次') + failed, failed ? 9000 : 4000);
   } catch (e) { toast(e.message, 4000); }
 }
 
@@ -98,7 +99,9 @@ function pushSettingsCard(toggle) {
       await disablePush(); return true;
     }),
     toggle('pushPreview', '通知顯示訊息內容', '關閉後只顯示「你有一則新訊息」，適合重視隱私', async () => { if (pushActive()) await enablePush({ quiet: true }); return true; }),
-    toggle('sound', '提示音', 'App 開著時收到新訊息播放音效'),
+    toggle('sound', '提示音', 'App 開著時收到新訊息播放音效，點下方選擇並試聽', () => true),
+    S.settings.sound ? soundPicker() : null,
+    S.settings.sound ? h('p', { class: 'push-why sound-note' }, '手機鎖定或 App 關閉時跳出的通知，聲音由手機系統決定（可到手機的「設定 → 通知」調整）。') : null,
     why ? h('p', { class: 'push-why' }, why) : null,
     on ? h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn small', onclick: testPush }, '傳送測試通知')) : null,
     !NATIVE && !why && Notification.permission === 'denied' ? h('p', { class: 'push-why' }, '你之前封鎖了通知，請到瀏覽器網址列左邊的「網站設定」把通知改成允許。') : null);

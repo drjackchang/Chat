@@ -1,0 +1,83 @@
+/* 三種介面風格共用的樣式（只用各風格都有的色彩變數）：自製貼圖、位置、提示音… */
+
+/* 聊天裡的貼圖 */
+.bubble.sticker.custom { font-size: 1em; padding: 0; line-height: 0; }
+.bubble.sticker.custom img { display: block; width: 160px; height: 160px; object-fit: contain; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (max-width: 760px) { .bubble.sticker.custom img { width: 136px; height: 136px; } }
+
+/* 貼圖面板 */
+.picker-grid.stickers .stk-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 8px 4px 2px; font-size: .78em; color: var(--muted); }
+.picker-grid.stickers .stk-head b { font-weight: 700; letter-spacing: .02em; }
+.picker-grid.stickers button.stk-edit { font-size: 1em; padding: 2px 8px; border-radius: 999px; color: var(--accent); font-weight: 700; line-height: 1.6; }
+.picker-grid.stickers button.stk-edit:hover { transform: none; }
+.picker-grid.stickers button.stk-tile { position: relative; font-size: 1em; padding: 4px; aspect-ratio: 1; display: grid; place-items: center; line-height: 1.2; }
+.picker-grid.stickers button.stk-tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.picker-grid.stickers button.stk-tile.editing img { opacity: .55; }
+.picker-grid.stickers button.stk-tile.editing { animation: stk-wiggle .3s ease-in-out infinite alternate; }
+@keyframes stk-wiggle { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+.stk-x { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: #e5484d; color: #fff; font-style: normal; font-size: 14px; line-height: 20px; text-align: center; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.picker-grid.stickers button.stk-add { border: 1.5px dashed var(--border); color: var(--accent); gap: 2px; align-content: center; }
+.picker-grid.stickers button.stk-add .icon svg { width: 22px; height: 22px; }
+.picker-grid.stickers button.stk-add span:last-child { font-size: .72em; font-weight: 700; }
+.picker-grid.stickers .stk-note { grid-column: 2 / -1; align-self: center; font-size: .78em; color: var(--muted); line-height: 1.5; padding: 4px; }
+
+/* 裁切器 */
+.modal.stk-modal { width: min(440px, calc(100vw - 24px)); }
+.stk-maker { display: grid; gap: 10px; }
+.stk-stage { border-radius: 14px; overflow: hidden; background-color: #fff; background-image: linear-gradient(45deg, #e9ebef 25%, transparent 25%), linear-gradient(-45deg, #e9ebef 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e9ebef 75%), linear-gradient(-45deg, transparent 75%, #e9ebef 75%); background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; }
+.stk-canvas { display: block; width: 100%; aspect-ratio: 1; touch-action: none; cursor: grab; }
+.stk-canvas:active { cursor: grabbing; }
+.stk-tip { margin: 0; text-align: center; font-size: .8em; color: var(--muted); }
+.stk-row { display: grid; grid-template-columns: 3.2em 1fr; align-items: center; gap: 10px; font-size: .9em; }
+.stk-row > span:first-child { color: var(--muted); font-weight: 600; }
+.stk-row input[type=range] { width: 100%; accent-color: var(--accent); }
+.stk-check { grid-template-columns: auto 1fr; cursor: pointer; }
+.stk-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.stk-check span { color: inherit !important; }
+.stk-change { justify-self: start; }
+
+/* 通知 toast 可換行（推播測試的失敗原因） */
+.toast { white-space: pre-line; max-width: min(92vw, 520px); text-align: center; }
+
+/* 已傳送（對方還沒讀） */
+.meta .read.sent { opacity: .7; }
+
+/* 位置訊息 */
+.bubble.loc { padding: 0 !important; width: 248px; max-width: 72vw; overflow: hidden; display: flex; flex-direction: column; }
+.bubble.loc .quote { margin: 8px 10px 0; }
+.loc-map { position: relative; display: grid; place-items: center; height: 116px; text-decoration: none;
+  background-color: color-mix(in srgb, var(--accent) 10%, #eef1f5);
+  background-image: linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px),
+    linear-gradient(115deg, transparent 46%, rgba(255,255,255,.85) 46%, rgba(255,255,255,.85) 52%, transparent 52%), linear-gradient(25deg, transparent 60%, rgba(255,255,255,.7) 60%, rgba(255,255,255,.7) 64%, transparent 64%);
+  background-size: 22px 22px, 22px 22px, 100% 100%, 100% 100%; }
+[data-theme="dark"] .loc-map { background-color: color-mix(in srgb, var(--accent) 18%, #1b1f27); }
+[data-theme="dark"] .loc-map { background-image: linear-gradient(color-mix(in srgb, var(--accent) 22%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent) 1px, transparent 1px),
+    linear-gradient(115deg, transparent 46%, rgba(255,255,255,.12) 46%, rgba(255,255,255,.12) 52%, transparent 52%), linear-gradient(25deg, transparent 60%, rgba(255,255,255,.08) 60%, rgba(255,255,255,.08) 64%, transparent 64%); }
+.loc-pin { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #fff; box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+.loc-pin .icon svg { width: 22px; height: 22px; }
+.loc-ring { position: absolute; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 35%, transparent); animation: loc-pulse 2s ease-out infinite; }
+@keyframes loc-pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
+.loc-body { display: grid; gap: 2px; padding: 10px 12px 6px; color: var(--text); text-align: left; }
+.loc-body b { font-size: .96em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loc-body small { color: var(--muted); font-size: .76em; }
+.loc-actions { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
+.loc-actions a { padding: 9px 4px; text-align: center; font-size: .82em; font-weight: 700; color: var(--accent) !important; text-decoration: none; }
+.loc-actions a + a { border-left: 1px solid var(--border); }
+.loc-actions a:hover { background: var(--hover); }
+/* 自己的位置訊息也用卡片底色，不套主色氣泡 */
+.msg.mine .bubble.loc, .mine .bubble.loc { background: var(--card, var(--panel)) !important; color: var(--text) !important; border: 1px solid var(--border); }
+.modal.loc-modal { width: min(400px, calc(100vw - 24px)); }
+.loc-share { display: grid; gap: 12px; }
+.loc-status { margin: 0; font-size: .9em; color: var(--muted); }
+.loc-status.ok { color: #1f9d55; font-weight: 600; }
+.loc-status.err { color: #e5484d; line-height: 1.6; }
+.loc-preview:empty { display: none; }
+.loc-preview .bubble.loc { width: 100%; max-width: none; border: 1px solid var(--border); border-radius: 14px; box-shadow: none; }
+.loc-note { margin: 0; font-size: .78em; color: var(--muted); }
+
+/* 提示音選擇 */
+.sound-picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.sound-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); font-size: .84em; font-weight: 600; color: var(--muted); background: transparent; }
+.sound-chip:hover { color: var(--text); }
+.sound-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.push-why.sound-note { margin-top: 0 !important; background: transparent !important; border: 0 !important; color: var(--muted) !important; padding: 0 !important; font-size: .8em; }

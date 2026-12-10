@@ -18,6 +18,7 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
@@ -102,7 +103,7 @@ const S = {
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
-  settings: Object.assign({ theme: 'auto', style: 'clean', palette: 'violet', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
+  settings: Object.assign({ theme: 'auto', style: 'clean', palette: 'violet', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true, soundType: 'ding' },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
   menu: null,
 };
@@ -229,7 +230,7 @@ function preview(m, chat) {
   if (m.removed) t = '訊息已被管理員移除';
   else if (m.deleted) t = '訊息已收回';
   else if (chat?.type === 'group' && isBlocked(m.senderId)) t = '已封鎖使用者的訊息';
-  else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}` }[m.type] || m.text;
+  else t = { image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${m.attachment?.name || ''}`, location: m.type === 'location' ? locPreview(m) : '' }[m.type] || m.text;
   if (m.type === 'system' || !chat || chat.type === 'note') return t;
   if (m.senderId === S.me.id) return '你：' + t;
   if (chat.type === 'group') return userOf(m.senderId).displayName + '：' + t;
@@ -782,6 +783,7 @@ function renderMessages({ keep = 'auto' } = {}) {
     if (S.hasMore.get(chat.id)) frag.append(h('div', { class: 'loading-more' }, '向上捲動載入更多'));
     if (!list.length) frag.append(h('div', { class: 'empty' }, chat.type === 'note' ? '這是只屬於你的空間。\n可以存放筆記、連結、照片和檔案。' : '還沒有訊息，打聲招呼吧。'));
     let prev = null;
+    S.lastMineId = list.findLast?.((x) => x.senderId === S.me.id && !x.deleted)?.id ?? null;
     for (const m of list) {
       if (!prev || !sameDay(prev.createdAt, m.createdAt)) frag.append(h('div', { class: 'day' }, h('span', {}, dayLabel(m.createdAt))));
       frag.append(msgEl(m, prev, chat));
@@ -819,6 +821,7 @@ function msgEl(m, prev, chat) {
   if (m.removed) bubble = h('div', { class: 'bubble deleted' }, '此訊息已被管理員移除');
   else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
   else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '已封鎖使用者的訊息・點一下顯示');
+  else if (m.type === 'location') bubble = locationBubble(m);
   else if (m.type === 'sticker' && m.attachment) bubble = h('div', { class: 'bubble sticker custom' },
     h('img', { src: m.attachment.url, alt: '貼圖', loading: 'lazy', draggable: 'false', width: 160, height: 160 }));
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
@@ -844,6 +847,7 @@ function msgEl(m, prev, chat) {
   if (mine && chat.type !== 'note' && !m.deleted) {
     const n = chat.members.filter((x) => x.id !== S.me.id && x.lastReadId >= m.id).length;
     if (n) readEl = h('span', { class: 'read' }, chat.type === 'group' ? `已讀 ${n}` : '已讀');
+    else if (m.id === S.lastMineId) readEl = h('span', { class: 'read sent' }, '已傳送');
   }
   const meta = h('div', { class: 'meta' }, readEl, h('span', {}, hm(m.createdAt)));
 
@@ -881,7 +885,7 @@ function msgEl(m, prev, chat) {
 }
 const a = (m) => m.attachment || {};
 function quoteEl(r) {
-  const txt = r.deleted ? '訊息已收回' : ({ image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${r.name}` }[r.type] || r.text);
+  const txt = r.deleted ? '訊息已收回' : ({ image: '[圖片]', video: '[影片]', audio: '[語音訊息]', sticker: '[貼圖]', file: `[檔案] ${r.name}`, location: '[位置]' }[r.type] || r.text);
   return h('span', { class: 'quote', onclick: (e) => { e.stopPropagation(); jumpTo(r.id); } }, h('b', {}, userOf(r.senderId).displayName), txt);
 }
 
@@ -915,6 +919,7 @@ function messageMenu(m, x, y) {
   showMenu(x, y, [
     h('div', { class: 'menu-reacts' }, QUICK.map((em) => h('button', { onclick: () => { wsSend({ type: 'react', messageId: m.id, emoji: em }); closeMenu(); } }, em))),
     menuItem('回覆', 'reply', () => setReply(m)),
+    m.type === 'location' ? menuItem('複製位置', 'copy', () => copyLocation(m)) : null,
     m.type === 'text' ? menuItem('複製', 'copy', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'))) : null,
     menuItem('轉傳', 'forward', () => forwardModal(m)),
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
@@ -974,7 +979,13 @@ function buildComposer() {
   R.fileIn = h('input', { type: 'file', multiple: true, class: 'hidden', onchange: () => { sendFiles([...R.fileIn.files]); R.fileIn.value = ''; } });
   R.sendBtn = h('button', { class: 'send-btn', onclick: onSendClick, title: '送出' });
   R.row = h('div', { class: 'composer-row' },
-    iconBtn('clip', () => R.fileIn.click(), '傳送檔案'),
+    iconBtn('clip', (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      showMenu(r.left, r.top - 96, [
+        menuItem('照片、影片或檔案', 'clip', () => R.fileIn.click()),
+        menuItem('分享位置', 'mapPin', () => shareLocation()),
+      ]);
+    }, '傳送檔案或位置'),
     R.input,
     iconBtn('smile', togglePicker, '表情與貼圖'),
     R.sendBtn, R.fileIn);
@@ -1255,16 +1266,9 @@ function lightbox(att) {
 }
 
 // ── 通知
-let audioCtx;
 function ping() {
   if (!S.settings.sound) return;
-  try {
-    audioCtx = audioCtx || new AudioContext();
-    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(880, audioCtx.currentTime); o.frequency.exponentialRampToValueAtTime(1320, audioCtx.currentTime + 0.08);
-    g.gain.setValueAtTime(0.0001, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.15, audioCtx.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.25);
-    o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.26);
-  } catch { /* ignore */ }
+  playSound(S.settings.soundType);
 }
 function notify(chat, m) {
   if (m.senderId === S.me.id || m.type === 'system' || chat.muted) return;

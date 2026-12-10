@@ -286,6 +286,21 @@ function cleanAttachment(a) {
   return out;
 }
 
+// 位置訊息：text 存 {"lat","lng","acc","label"}，只留合法的數字與名稱
+function cleanLocation(raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return null; }
+  const lat = Number(d?.lat), lng = Number(d?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const out = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+  const acc = Number(d.acc);
+  if (Number.isFinite(acc) && acc > 0) out.acc = Math.min(100000, Math.round(acc));
+  const label = filterText(String(d.label || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80));
+  if (label) out.label = label;
+  return JSON.stringify(out);
+}
+function locationLabel(text) { try { return JSON.parse(text).label || ''; } catch { return ''; } }
+
 function formatMsg(m) {
   if (!m) return null;
   const reactions = q('SELECT user_id, emoji FROM reactions WHERE message_id = ?').all(m.id);
@@ -998,7 +1013,7 @@ function unreadTotal(uid) {
             WHERE msg.id > m.last_read_id AND msg.sender_id IS NOT NULL AND msg.sender_id != ? AND msg.deleted = 0 AND m.muted = 0`).get(uid, uid).n;
 }
 function msgPreviewText(m) {
-  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}` }[m.type] || m.text;
+  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}`, location: `分享了位置 📍 ${locationLabel(m.text)}`.trim() }[m.type] || m.text;
 }
 function sendPush(sub, payload) {
   return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: 24 * 3600, urgency: 'high' })
@@ -1079,8 +1094,12 @@ route('POST', '/api/push/test', async ({ user }) => {
   const devs = apns.enabled ? q('SELECT * FROM apns_tokens WHERE user_id = ?').all(user.id) : [];
   if (!subs.length && !devs.length) fail(400, '這個帳號還沒有開啟推播的裝置');
   const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon-192.png', test: true };
-  const results = await Promise.allSettled([...subs.map((s) => sendPush(s, payload)), ...devs.map((d) => sendApns(d, payload))]);
-  return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length + devs.length };
+  const targets = [...subs.map((s) => ({ kind: new URL(s.endpoint).hostname, run: () => sendPush(s, payload) })),
+    ...devs.map((d) => ({ kind: 'Apple App', run: () => sendApns(d, payload) }))];
+  const results = await Promise.allSettled(targets.map((t) => t.run()));
+  // 失敗的裝置回報推播服務與原因，方便判斷是哪一台、哪個環節出問題
+  const failed = results.map((r, i) => r.status === 'rejected' ? `${targets[i].kind}（${r.reason?.statusCode || ''} ${String(r.reason?.body || r.reason?.message || '').slice(0, 80)}）` : null).filter(Boolean);
+  return { sent: results.length - failed.length, total: targets.length, failed };
 });
 
 // ── 自製貼圖（每個人自己的貼圖包）
@@ -1232,7 +1251,7 @@ const wsHandlers = {
   send(uid, d) {
     const chatId = Number(d.chatId);
     if (!isMember(uid, chatId)) return;
-    const allowed = ['text', 'sticker', 'image', 'video', 'audio', 'file'];
+    const allowed = ['text', 'sticker', 'image', 'video', 'audio', 'file', 'location'];
     const type = allowed.includes(d.msgType) ? d.msgType : 'text';
     let text = String(d.text || '').slice(0, 5000);
     let att = null;
@@ -1244,9 +1263,12 @@ const wsHandlers = {
       att = cleanAttachment(d.attachment);
       if (!att || !STICKER_EXT.test(att.url)) return;
       text = '';
+    } else if (type === 'location') {
+      text = cleanLocation(text);
+      if (!text) return;
     } else if (!text.trim()) return;
     if (type === 'sticker') text = text.slice(0, 32);
-    else text = filterText(text);
+    else if (type !== 'location') text = filterText(text);
     const chat = q('SELECT type FROM chats WHERE id = ?').get(chatId);
     if (chat.type === 'direct') {
       const peer = memberIds(chatId).find((id) => id !== uid);
