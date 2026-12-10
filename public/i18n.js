@@ -213,6 +213,9 @@ const EN = {
   '註冊推播失敗': 'Couldn’t register for notifications', '這個 App 版本不支援推播，請更新 App': 'This app version doesn’t support notifications. Please update the app.',
   '伺服器尚未設定 Apple 推播，請管理員參考 mobile/README.md': 'The server hasn’t set up Apple push yet. Admin: see mobile/README.md.',
   '通知權限被關閉了，請到 iPhone「設定 → 通知 → Lian」開啟': 'Notifications are off. Turn them on in iPhone Settings → Notifications → Lian.',
+  '伺服器尚未設定 Android 推播，請管理員參考 mobile/README.md': 'The server hasn’t set up Android push yet. Admin: see mobile/README.md.',
+  '通知權限被關閉了，請到手機「設定 → 應用程式 → Lian → 通知」開啟': 'Notifications are off. Turn them on in Settings → Apps → Lian → Notifications.',
+  '等候 Firebase 推播服務逾時': 'Timed out waiting for Firebase push',
   '等候 Apple 推播服務逾時': 'Timed out waiting for Apple push', '你有一則新訊息': 'You have a new message',
   // 提示音
   '叮': 'Ding', '叮咚': 'Chime', '水滴': 'Drop', '木琴': 'Marimba', '鐘聲': 'Bell', '啵': 'Pop',
@@ -267,6 +270,7 @@ const EN = {
   '不能停權自己': 'You can’t suspend yourself', '請先取消對方的管理員身分': 'Remove their admin rights first', '至少要保留一位管理員': 'There must be at least one admin',
   '已停權的帳號不能成為管理員': 'Suspended accounts can’t be admins', '找不到訊息（可能已被刪除）': 'Message not found (it may have been deleted)', '聯絡信箱格式錯誤': 'Invalid contact email',
   '不支援的推播服務': 'Unsupported push service', '推播金鑰格式錯誤': 'Invalid push key', '伺服器尚未設定 Apple 推播（APNs），請管理員參考 mobile/README.md': 'The server hasn’t set up Apple push (APNs). Admin: see mobile/README.md.',
+  '伺服器尚未設定 Android 推播（FCM），請管理員參考 mobile/README.md': 'The server hasn’t set up Android push (FCM). Admin: see mobile/README.md.',
   '推播 token 格式錯誤': 'Invalid push token', '這個帳號還沒有開啟推播的裝置': 'No devices have notifications turned on for this account yet',
   '貼圖必須是圖片': 'Stickers must be images', '找不到這張圖片': 'Image not found', '貼圖最多 {0} 張，請先刪掉一些': 'You can have up to {0} stickers. Delete some first.',
   '找不到這張貼圖': 'Sticker not found', '檔案超過 {0}MB 上限': 'File is over the {0} MB limit', '檔案過大': 'File too large', '上傳中斷': 'Upload interrupted',

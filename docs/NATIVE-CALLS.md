@@ -39,7 +39,7 @@
 - **Info.plist**：已經有麥克風、相機的權限說明。可以把說明文字改成也涵蓋通話，例如「錄製語音訊息與語音／視訊通話」。
 - **測試**：TestFlight 裝好後打一通語音電話，應該從聽筒出聲；按「聽筒」切到擴音；靠近臉時螢幕會熄滅。
 
-## Android 實作重點（另一個 chat）
+## Android 實作重點（已完成：`mobile/android/`）
 
 - 用 `npx cap add android` 建立 `mobile/android/`，跟 iOS 一樣載入 `lian.config.json` 的 `serverUrl`（`capacitor.config.ts` 已經共用）。
 - **權限**：`RECORD_AUDIO`、`CAMERA`、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH_CONNECT`（Android 12 以上）、`WAKE_LOCK`。網頁的 `getUserMedia` 需要 App 先取得 `RECORD_AUDIO`／`CAMERA` 權限。
@@ -53,6 +53,13 @@
   - 伺服器目前只會送 Web Push 和 Apple 推播，所以需要在 `server.js` 加上 FCM 發送（HTTP v1 API + 服務帳戶金鑰），做法比照現有的 `apns_tokens`：新增 `fcm_tokens` 資料表和 `/api/push/fcm` 註冊 API。
   - 網頁端在 `public/native.js` 依平台選擇 APNs 或 FCM。
   - 這部分會動到伺服器，請在 Android 那個 chat 一起做，做完記得在 NAS 重建。
+- **實作說明**：
+  - 外掛在 `mobile/android/app/src/main/java/com/drjackchang/lian/LianCallPlugin.java`。
+  - 視訊通話開始時，若已接著耳機或藍牙就先走它們，否則走擴音。
+  - 通話中接上耳機或藍牙會自動改走它們；拔掉後回到聽筒（或使用者選的擴音）。
+  - 距離感測器只在「語音通話＋走聽筒」時開啟，切到擴音或藍牙會自動關掉。
+  - 伺服器：`fcm.js`（不需套件，HTTP v1 API）、`fcm_tokens` 資料表、`/api/push/fcm` 與 `/api/push/fcm/unregister`，環境變數 `FCM_SERVICE_ACCOUNT_FILE`。`/api/config` 多了 `fcm: true|false`。
+  - 推播通知頻道：`messages`（一般訊息）、`calls`（來電，最高重要性），由 `public/native.js` 建立。
 
 ## 三邊同時開發時避免衝突
 

@@ -88,6 +88,16 @@ iOS App（`mobile/` 資料夾）用的是 Apple 原生推播，不用加入主�
 
 完整步驟請見 [mobile/README.md](mobile/README.md)。如果 NAS 有對外防火牆，要允許 NAS 連出到 `api.push.apple.com` 和 `api.sandbox.push.apple.com` 的 443 port。
 
+### Android 用 App 收推播
+
+Android 的 WebView 不支援 Web Push，所以 Android App 用 Firebase Cloud Messaging（FCM）。伺服器需要 Firebase 的服務帳戶金鑰：
+
+1. 把金鑰 JSON 放進 `data/` 資料夾，例如 `data/firebase-service-account.json`。
+2. 在 compose 檔填好 `FCM_SERVICE_ACCOUNT_FILE: "/data/firebase-service-account.json"`。
+3. 重新建置並啟動容器，日誌出現 `Android 推播（FCM）已啟用：…` 就成功了。
+
+完整步驟請見 [mobile/README.md](mobile/README.md)。如果 NAS 有對外防火牆，要允許 NAS 連出到 `fcm.googleapis.com` 和 `oauth2.googleapis.com` 的 443 port。
+
 ## 管理員與上架準備
 
 - 架好之後，**第一個註冊的帳號就是管理員**，請自己先註冊。

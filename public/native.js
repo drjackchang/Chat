@@ -1,13 +1,25 @@
 'use strict';
-/* ───────────── Lian iOS App（Capacitor）整合 ─────────────
+/* ───────────── Lian iOS／Android App（Capacitor）整合 ─────────────
  * 在 App 裡執行時，網頁版的功能換成原生版本：
- *   推播 → Apple 原生推播（APNs）、未讀徽章 → App 圖示數字、下載檔案 → 系統分享／預覽。
+ *   推播 → iOS 用 Apple 原生推播（APNs）、Android 用 Firebase（FCM）；
+ *   未讀徽章 → App 圖示數字；下載檔案 → 系統分享／預覽。
  * 在一般瀏覽器裡這個檔案什麼都不做。
  * 注意：此檔在 app.js 之前載入，頂層程式碼不能使用 S / R。
  */
 const Cap = window.Capacitor;
 const NATIVE = !!Cap?.isNativePlatform?.();
 const nativePlugin = (name) => Cap?.Plugins?.[name];
+const ANDROID = NATIVE && Cap?.getPlatform?.() === 'android';
+// 依平台選推播服務：Android → FCM，iOS → APNs（伺服器 API、本機記住的 token、設定名稱都不同）
+const PUSH_SVC = ANDROID
+  ? { api: '/api/push/fcm', store: 'linkup.fcm', enabled: 'fcm',
+    notSet: '伺服器尚未設定 Android 推播，請管理員參考 mobile/README.md',
+    denied: '通知權限被關閉了，請到手機「設定 → 應用程式 → Lian → 通知」開啟',
+    timeout: '等候 Firebase 推播服務逾時' }
+  : { api: '/api/push/apns', store: 'linkup.apns', enabled: 'apns',
+    notSet: '伺服器尚未設定 Apple 推播，請管理員參考 mobile/README.md',
+    denied: '通知權限被關閉了，請到 iPhone「設定 → 通知 → Lian」開啟',
+    timeout: '等候 Apple 推播服務逾時' };
 // S 是 app.js 裡的 const（不在 window 上），執行時才存在
 const appReady = () => typeof S !== 'undefined' && !!S.me;
 let apnsWaiter = null;     // 等待 registration 事件
@@ -15,9 +27,15 @@ let pendingNativeChat = 0; // 冷啟動時點通知進來，登入完成後再�
 
 if (NATIVE) {
   document.documentElement.classList.add('native');
+  if (ANDROID) document.documentElement.classList.add('android');
   const P = nativePlugin('PushNotifications');
+  // Android 8 以上通知要有頻道：一般訊息、來電（最高重要性，會跳出橫幅並響鈴）
+  if (ANDROID && P?.createChannel) {
+    P.createChannel({ id: 'messages', name: '新訊息', description: '聊天室的新訊息', importance: 4, visibility: 0, vibration: true }).catch?.(() => {});
+    P.createChannel({ id: 'calls', name: '來電', description: '語音與視訊來電', importance: 5, visibility: 1, vibration: true }).catch?.(() => {});
+  }
   P?.addListener('registration', ({ value }) => {
-    localStorage.setItem('linkup.apns', value);
+    localStorage.setItem(PUSH_SVC.store, value);
     apnsWaiter?.resolve(value); apnsWaiter = null;
   });
   P?.addListener('registrationError', (err) => { apnsWaiter?.reject(new Error(err?.error || '註冊推播失敗')); apnsWaiter = null; });
@@ -51,24 +69,24 @@ function setAppBadge(n) {
   navigator.setAppBadge?.(n).catch?.(() => {});
 }
 
-/** 取得 APNs 裝置 token（第一次會跳出系統的通知權限詢問） */
+/** 取得 APNs（iOS）或 FCM（Android）裝置 token（第一次會跳出系統的通知權限詢問） */
 async function nativeEnablePush({ quiet = false } = {}) {
   const P = nativePlugin('PushNotifications');
   if (!P) { if (!quiet) toast('這個 App 版本不支援推播，請更新 App'); return false; }
-  if (S.config.apns === false) { if (!quiet) toast('伺服器尚未設定 Apple 推播，請管理員參考 mobile/README.md', 6000); return false; }
+  if (S.config[PUSH_SVC.enabled] === false) { if (!quiet) toast(PUSH_SVC.notSet, 6000); return false; }
   let perm = await P.checkPermissions();
   if (perm.receive !== 'granted' && perm.receive !== 'denied') perm = await P.requestPermissions();
   if (perm.receive !== 'granted') {
-    if (!quiet) toast('通知權限被關閉了，請到 iPhone「設定 → 通知 → Lian」開啟', 6000);
+    if (!quiet) toast(PUSH_SVC.denied, 6000);
     return false;
   }
   try {
     const token = await new Promise((resolve, reject) => {
       apnsWaiter = { resolve, reject };
-      setTimeout(() => { if (apnsWaiter) { apnsWaiter = null; reject(new Error('等候 Apple 推播服務逾時')); } }, 20000);
+      setTimeout(() => { if (apnsWaiter) { apnsWaiter = null; reject(new Error(PUSH_SVC.timeout)); } }, 20000);
       P.register().catch(reject);
     });
-    await api('POST', '/api/push/apns', { token, preview: S.settings.pushPreview !== false });
+    await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false });
     return true;
   } catch (e) {
     if (!quiet) toast('開啟推播失敗：' + e.message, 5000);
@@ -76,9 +94,9 @@ async function nativeEnablePush({ quiet = false } = {}) {
   }
 }
 async function nativeDisablePush(token = S.token) {
-  const t = localStorage.getItem('linkup.apns');
+  const t = localStorage.getItem(PUSH_SVC.store);
   if (!t || !token) return;
-  await fetch('/api/push/apns/unregister', {
+  await fetch(PUSH_SVC.api + '/unregister', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ token: t }),
   }).catch(() => {});

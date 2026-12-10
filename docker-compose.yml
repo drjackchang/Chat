@@ -28,3 +28,5 @@ services:
       # APNS_TEAM_ID: "YYYYYYYYYY"
       # APNS_BUNDLE_ID: "com.drjackchang.lian"
       # APNS_KEY_FILE: "/data/AuthKey_XXXXXXXXXX.p8"
+      # Android App 的推播（FCM，設定方式見 mobile/README.md）。把 Firebase 服務帳戶金鑰 JSON 放進 data/ 資料夾
+      # FCM_SERVICE_ACCOUNT_FILE: "/data/firebase-service-account.json"

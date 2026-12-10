@@ -1,6 +1,6 @@
-# Lian iOS App
+# Lian iOS／Android App
 
-這個資料夾是 Lian 的 iOS App。它用 [Capacitor](https://capacitorjs.com) 做外殼，**打開後直接載入你自架的 Lian 伺服器**，所以：
+這個資料夾是 Lian 的 iOS 與 Android App（Android 的步驟在[下半部](#android-app)）。它用 [Capacitor](https://capacitorjs.com) 做外殼，**打開後直接載入你自架的 Lian 伺服器**，所以：
 
 - 改了網頁（介面、功能）只要更新伺服器，**不必重新送審**。
 - App 會用 Apple 原生推播（APNs），不需要「加入主畫面」，iOS 16 以上都能收到通知。
@@ -13,6 +13,7 @@
 | `capacitor.config.ts` | Capacitor 設定，會讀取上面的檔案 |
 | `www/offline.html` | 連不上伺服器時顯示的頁面 |
 | `ios/` | Xcode 專案（Swift Package Manager，不需要 CocoaPods） |
+| `android/` | Android Studio 專案（Gradle） |
 | `assets/` | 圖示原始檔（1024 PNG） |
 
 ---
@@ -148,3 +149,78 @@
 | 伺服器日誌出現 `APNs 推播失敗 403 InvalidProviderToken` | Key ID、Team ID 或 `.p8` 檔不對 |
 | 伺服器日誌出現 `APNs 推播失敗 400 DeviceTokenNotForTopic` | `APNS_BUNDLE_ID` 和 App 不一致 |
 | `npx cap` 出現 Node 版本錯誤 | Capacitor 9 需要 Node 24 以上 |
+
+---
+
+<a id="android-app"></a>
+# Android App
+
+和 iOS 共用同一個 `lian.config.json`（伺服器網址、App ID、名稱），打開後一樣直接載入你的伺服器。差別在推播：Android 的 WebView 不支援 Web Push，所以改用 **Firebase Cloud Messaging（FCM）**。
+
+| 檔案 | 用途 |
+|---|---|
+| `android/app/src/main/java/com/drjackchang/lian/LianCallPlugin.java` | 通話音訊外掛（聽筒／擴音／藍牙／耳機、靠近臉關螢幕），規格見 `docs/NATIVE-CALLS.md` |
+| `android/app/google-services.json` | **要自己放**：Firebase 的 App 設定檔（沒有這個檔，App 收不到推播） |
+
+## A1. 準備
+
+- **Android Studio**（內含 Android SDK 與 JDK 21）。
+- **Node.js 24 以上**。
+- 一個 Google 帳號（建立 Firebase 專案用，免費）。
+
+## A2. 建立 Firebase 專案（只要做一次）
+
+1. 到 [Firebase 主控台](https://console.firebase.google.com) 新增專案，名稱隨意（例如 `Lian`），Google Analytics 可以不開。
+2. 在專案首頁按 **Android 圖示** 新增 App：
+   - **Android 套件名稱**填 `lian.config.json` 的 `appId`（預設 `com.drjackchang.lian`）。
+   - 下載 **`google-services.json`**，放到 `mobile/android/app/google-services.json`。
+   - 後面「新增 Firebase SDK」的步驟可以略過，專案已經設定好了。
+3. 到 **專案設定（齒輪）→ 服務帳戶 → Firebase Admin SDK → 產生新的私密金鑰**，下載 JSON。**這是伺服器用的金鑰，請好好保存，不要放進 git。**
+
+## A3. 在伺服器啟用 Android 推播
+
+1. 把剛剛下載的服務帳戶 JSON 放到伺服器的 `data/` 資料夾，例如改名成 `data/firebase-service-account.json`。
+2. 在 `docker-compose.yml`（NAS 的話是 `docker-compose.synology.yml`）把這一行的註解拿掉：
+
+   ```yaml
+   FCM_SERVICE_ACCOUNT_FILE: "/data/firebase-service-account.json"
+   ```
+
+3. 重新建置並啟動容器。日誌出現 `Android 推播（FCM）已啟用：你的專案 ID` 就代表成功。
+
+## A4. 建置並安裝到手機
+
+```bash
+cd mobile
+npm install
+npx cap sync android
+npx cap open android      # 打開 Android Studio
+```
+
+以後每次改了 `lian.config.json` 或 `google-services.json`，都要再執行一次 `npx cap sync android`。
+
+1. 手機到「設定 → 關於手機」連點「版本號碼」7 次打開開發人員選項，再打開「USB 偵錯」。
+2. 用線接上手機，在 Android Studio 上方選你的手機，按 ▶︎。
+3. App 打開後登入，到「設定 → 推播通知 → 新訊息通知」打開，手機會詢問是否允許通知（Android 13 以上）。
+4. 按「傳送測試通知」，把 App 滑到背景，應該會收到通知。
+5. 打一通語音電話：應該從聽筒出聲；按「聽筒」切到擴音；靠近臉時螢幕會熄滅。
+
+不用 Android Studio 也可以用指令建置：在 `mobile/android` 執行 `./gradlew assembleDebug`（Windows 用 `gradlew.bat`），APK 在 `app/build/outputs/apk/debug/`。
+
+## A5. 上架 Google Play
+
+1. Android Studio 選 **Build → Generate Signed App Bundle or APK → Android App Bundle**，建立一把上傳金鑰（keystore）。**keystore 和密碼請好好保存，弄丟就不能更新 App。**
+2. 到 [Google Play Console](https://play.google.com/console) 建立 App，上傳 `.aab`，先用「內部測試」給自己和家人。
+3. 隱私權政策網址、資料安全表單、審查用測試帳號，填法和 iOS 一樣（見上面第七節）。
+4. 每次送新版本前，把 `android/app/build.gradle` 的 `versionCode` 加一（`versionName` 可以改成例如 1.0.1）。
+
+## Android 常見問題
+
+| 狀況 | 處理方式 |
+|---|---|
+| 設定頁提示「伺服器尚未設定 Android 推播」 | 伺服器的 `FCM_SERVICE_ACCOUNT_FILE` 沒設好，請看伺服器啟動日誌 |
+| 開推播時 App 閃退 | 沒有放 `android/app/google-services.json`，或放了之後沒有重新 `npx cap sync android` 並重新安裝 |
+| 開了推播，但收不到通知 | 1. 確認 `google-services.json` 和伺服器的服務帳戶是**同一個** Firebase 專案<br>2. 到手機「設定 → 應用程式 → Lian → 通知」確認已允許<br>3. 部分手機（小米、OPPO、華為等）要把 Lian 的「省電限制」關掉、允許自動啟動 |
+| 伺服器日誌出現 `FCM 推播失敗 403 SENDER_ID_MISMATCH` | `google-services.json` 和服務帳戶不是同一個 Firebase 專案 |
+| 伺服器日誌出現 `取得 FCM 存取權杖失敗` | 服務帳戶金鑰被撤銷或格式錯誤，請重新產生一把 |
+| 通話時沒有出現「聽筒／擴音」按鈕 | App 版本太舊，請重新安裝；一般瀏覽器裡不會出現 |
