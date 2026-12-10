@@ -1,6 +1,10 @@
 /* 三種介面風格共用的樣式（只用各風格都有的色彩變數）：自製貼圖、位置、提示音… */
 
 /* 聊天裡的貼圖 */
+/* 大表情、emoji 貼圖：Android 的彩色 emoji 字型比行高高，line-height: 1 時圖會超出框外、蓋到下一則訊息 */
+.messages { overflow-x: hidden; }
+.messages .bubble.jumbo { line-height: 1.35; }
+.messages .bubble.sticker:not(.custom) { line-height: 1.3; padding: 2px 2px 6px; }
 .bubble.sticker.custom { font-size: 1em; padding: 0; line-height: 0; }
 .bubble.sticker.custom img { display: block; width: 160px; height: 160px; object-fit: contain; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 @media (max-width: 760px) { .bubble.sticker.custom img { width: 136px; height: 136px; } }
