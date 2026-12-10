@@ -178,7 +178,7 @@ const EN = {
   '上一張還在產生中，請稍候': 'The previous sticker is still being generated', '這一小時產生太多次了，請稍後再試': 'Too many stickers this hour. Please try again later.',
   '找不到這個工作': 'Job not found', 'AI 伺服器網址要以 http:// 或 https:// 開頭': 'The AI server URL must start with http:// or https://',
   'AI 伺服器網址': 'AI server URL', '語言模型': 'Language model', '圖片模型（選填）': 'Image model (optional)', '測試連線': 'Test connection', '測試中…': 'Testing…',
-  '例如 google/gemma-3-12b': 'e.g. google/gemma-3-12b', '留空：用上面的語言模型畫 SVG': 'Leave empty to draw SVG with the language model',
+  '例如 google/gemma-3-12b': 'e.g. google/gemma-3-12b', '留空：用上面的語言模型畫 SVG': 'Leave empty to draw SVG with the language model', '留空（Gemma、LM Studio 請留空）': 'Leave empty (for Gemma / LM Studio)',
   '連線成功，可用的模型：{0}': 'Connected. Available models: {0}', '連線成功，但伺服器沒有載入任何模型': 'Connected, but no models are loaded',
   '連線成功，但模型還沒載入。已下載：{0}。請在 LM Studio 載入模型，或到 Developer → Settings 打開「Just-in-Time Model Loading」，再按一次測試連線。': 'Connected, but no model is loaded. Downloaded: {0}. Load a model in LM Studio, or turn on “Just-in-Time Model Loading” in Developer → Settings, then test again.',
   '填入 LM Studio、Ollama 等 OpenAI 相容 API 的網址（NAS 要連得到，LM Studio 需開啟「Serve on Local Network」）。留空就不顯示 AI 做貼圖。': 'Enter the URL of an OpenAI-compatible API such as LM Studio or Ollama (it must be reachable from the server; in LM Studio turn on “Serve on Local Network”). Leave empty to hide AI stickers.', '去背中…': 'Removing background…', '去背失敗': 'Background removal failed',

@@ -1463,27 +1463,34 @@ async function runAiJob(job, prompt, style) {
   try {
     const desc = `${prompt}\nStyle: ${AI_STYLES[style] || AI_STYLES.cute}.`;
     if (cfg.aiImageModel()) {
-      const data = await aiFetch('/images/generations', {
-        model: cfg.aiImageModel(), n: 1, size: '512x512', response_format: 'b64_json',
-        prompt: `A single chat sticker on a plain white background: ${desc} Bold outlines, flat colors, centered, no text unless asked.`,
-      });
-      const b64 = data?.data?.[0]?.b64_json;
-      if (!b64 || b64.length > 15e6) throw new Error('AI 沒有回傳圖片');
-      job.image = 'data:image/png;base64,' + b64;
-    } else {
-      if (!cfg.aiModel()) throw new Error('管理員還沒設定 AI 模型');
-      let svg = null;
-      // 語言模型偶爾會畫壞，最多試兩次
-      for (let i = 0; i < 2 && !svg; i++) {
-        const data = await aiFetch('/chat/completions', {
-          model: cfg.aiModel(), temperature: 0.8, max_tokens: 6000, stream: false,
-          messages: [{ role: 'system', content: AI_SVG_SYSTEM }, { role: 'user', content: `Draw this sticker: ${desc}` }],
+      // 圖片模型：伺服器不支援出圖（例如 LM Studio）或沒回傳圖片時，改用語言模型畫 SVG
+      try {
+        const data = await aiFetch('/images/generations', {
+          model: cfg.aiImageModel(), n: 1, size: '512x512', response_format: 'b64_json',
+          prompt: `A single chat sticker on a plain white background: ${desc} Bold outlines, flat colors, centered, no text unless asked.`,
         });
-        svg = cleanSvg(data?.choices?.[0]?.message?.content);
-      }
-      if (!svg) throw new Error('AI 這次沒有畫出圖，換個描述再試一次');
-      job.svg = svg;
+        const b64 = data?.data?.[0]?.b64_json;
+        if (b64 && b64.length < 15e6 && /^[A-Za-z0-9+/=\s]+$/.test(b64)) {
+          job.image = 'data:image/png;base64,' + b64;
+          job.status = 'done';
+          return;
+        }
+      } catch (e) { console.warn('AI 圖片模型失敗，改用語言模型：', e.message); }
     }
+    const model = cfg.aiModel() || cfg.aiImageModel();
+    if (!model) throw new Error('管理員還沒設定 AI 模型');
+    let svg = null;
+    // 語言模型偶爾會畫壞，最多試兩次
+    for (let i = 0; i < 2 && !svg; i++) {
+      const data = await aiFetch('/chat/completions', {
+        model, temperature: 0.8, max_tokens: 8000, stream: false,
+        messages: [{ role: 'system', content: AI_SVG_SYSTEM }, { role: 'user', content: `Draw this sticker: ${desc}` }],
+      });
+      const msg = data?.choices?.[0]?.message || {};
+      svg = cleanSvg(msg.content) || cleanSvg(msg.reasoning_content);
+    }
+    if (!svg) throw new Error('AI 這次沒有畫出圖，換個描述再試一次');
+    job.svg = svg;
     job.status = 'done';
   } catch (e) {
     job.status = 'error'; job.error = e.message;

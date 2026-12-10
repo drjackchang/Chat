@@ -256,7 +256,7 @@ async function adminSettings(body) {
     blockedWords: h('textarea', { class: 'input', rows: 5, placeholder: '一行一個，或用逗號分隔。訊息中的這些字詞會被替換成＊' }, s.blockedWords),
     aiBaseUrl: h('input', { class: 'input', value: s.aiBaseUrl || '', placeholder: 'http://192.168.1.20:1234/v1', inputmode: 'url', autocapitalize: 'off', spellcheck: 'false' }),
     aiModel: h('input', { class: 'input', value: s.aiModel || '', placeholder: '例如 google/gemma-3-12b', list: 'ai-models', autocapitalize: 'off', spellcheck: 'false' }),
-    aiImageModel: h('input', { class: 'input', value: s.aiImageModel || '', placeholder: '留空：用上面的語言模型畫 SVG', list: 'ai-models', autocapitalize: 'off', spellcheck: 'false' }),
+    aiImageModel: h('input', { class: 'input', value: s.aiImageModel || '', placeholder: '留空（Gemma、LM Studio 請留空）', list: 'ai-models', autocapitalize: 'off', spellcheck: 'false' }),
   };
   const models = h('datalist', { id: 'ai-models' });
   const aiNote = h('div', { class: 'about-line' });
