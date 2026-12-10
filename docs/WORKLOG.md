@@ -231,3 +231,13 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 - 設定 → 外觀 →「語言 Language」：跟隨裝置／繁體中文／English，切換後重新載入。原本就在用的裝置維持中文，新安裝才跟隨裝置語言。
 - 語言會同步到伺服器（`users.lang`），推播文字（新訊息、來電、測試通知）依收件人語言送出。
 - 尚未翻譯：隱私權政策／服務條款頁面、iOS 權限說明（Info.plist）。
+
+### 法律頁面英文版、自動去背、AI 做貼圖
+- `privacy-en.html`、`terms-en.html`：英文介面會開英文版（`legalUrl()`），兩種語言的頁面互相有連結。隱私權政策補上位置、通話、AI 貼圖的說明。
+- 自動去背：`bgremove.js` 用 MediaPipe Interactive Segmenter（Legacy API + `magic_touch.tflite`，Apache-2.0），放在 `public/vendor/mediapipe-1.3.0/`。全部在使用者的裝置上執行；第一次使用要下載約 21MB，之後長期快取。
+  - CSP 加了 `script-src 'self' 'wasm-unsafe-eval'`。
+  - 貼圖形狀多了「✨ 去背」：預設以照片中心為主體，點照片其他地方可以重新選取；加白邊時沿著主體描邊。
+- AI 做貼圖：`aisticker.js` 加上伺服器的 `/api/ai/sticker`（建立工作 → 每 2 秒查一次結果，避開 Cloudflare 100 秒的限制）。
+  - 語言模型（LM Studio 的 Gemma）畫 SVG，伺服器過濾掉 script、外部連結等，瀏覽器轉成 512×512 的貼圖。
+  - 有設定圖片模型時改用 `/images/generations`，出的圖會自動去背。
+  - 每人每小時 30 張，同時只能跑一張。管理後台可設定網址、模型，也有測試連線。

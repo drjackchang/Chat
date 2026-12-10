@@ -5,6 +5,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 -appl
 main { max-width: 760px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 22px 60px; }
 .top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .top img { width: 40px; height: 40px; }
+.top a + a { margin-left: 0; }
 .top a { margin-left: auto; color: var(--accent); text-decoration: none; font-weight: 600; }
 h1, h2, .top b { letter-spacing: -.01em; }
 .top img { border-radius: 10px; }

@@ -329,7 +329,7 @@ function renderAuth() {
     S.config.requireInvite ? h('label', { class: 'field' }, h('span', {}, '邀請碼'), f.inviteCode) : null,
   ].filter(Boolean);
   const termsRow = h('label', { class: 'check-row terms-row' }, f.terms, h('span', {}, '我已閱讀並同意',
-    h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, '服務條款'), '與', h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, '隱私權政策'),
+    h('a', { href: legalUrl('terms'), target: '_blank', rel: 'noopener' }, '服務條款'), '與', h('a', { href: legalUrl('privacy'), target: '_blank', rel: 'noopener' }, '隱私權政策'),
     '，並了解本服務不容許任何令人反感的內容或騷擾行為。'));
   const submit = h('button', { class: 'btn primary', type: 'submit' }, '登入');
   const tabs = h('div', { class: 'tabs' });
@@ -368,7 +368,7 @@ function renderAuth() {
     h('div', { class: 'auth-logo' }, h('img', { src: '/icon-192.png', alt: '' }), h('h1', {}, S.config.name || 'Lian')),
     h('p', { class: 'auth-sub' }, '你的資料，存在你自己的伺服器上。'),
     tabs, form,
-    h('div', { class: 'auth-legal' }, h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, '隱私權政策'), '・', h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, '服務條款')))));
+    h('div', { class: 'auth-legal' }, h('a', { href: legalUrl('privacy'), target: '_blank', rel: 'noopener' }, '隱私權政策'), '・', h('a', { href: legalUrl('terms'), target: '_blank', rel: 'noopener' }, '服務條款')))));
   setMode('login');
   f.username.focus();
 }

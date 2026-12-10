@@ -4,7 +4,7 @@
 
 const STK = { list: null, loading: null, editing: false };
 const STK_SIZE = 512;                       // 輸出的貼圖尺寸（正方形）
-const STK_SHAPES = [['square', '方形'], ['round', '圓角'], ['circle', '圓形']];
+const STK_SHAPES = [['cut', '✨ 去背'], ['square', '方形'], ['round', '圓角'], ['circle', '圓形']];
 
 function loadStickers(force) {
   if (STK.list && !force) return Promise.resolve(STK.list);
@@ -52,6 +52,8 @@ function stickerPickerItems(onDone, redraw) {
   items.push(head('我的貼圖', mine?.length ? h('button', { class: 'stk-edit', onclick: () => { STK.editing = !STK.editing; redraw(); } }, STK.editing ? '完成' : '編輯') : null));
   items.push(h('button', { class: 'stk-tile stk-add', title: '用照片做貼圖', onclick: () => { onDone(); pickStickerPhoto(); } },
     icon('image'), h('span', {}, '照片做貼圖')));
+  if (S.config?.aiStickers) items.push(h('button', { class: 'stk-tile stk-add stk-ai', title: '用 AI 做貼圖', onclick: () => { onDone(); aiStickerModal(); } },
+    h('b', { class: 'stk-ai-ic' }, '✨'), h('span', {}, 'AI 做貼圖')));
   if (!mine) {
     items.push(h('div', { class: 'stk-note' }, '載入中…'));
     loadStickers().then(redraw).catch((e) => toast(e.message));
@@ -116,6 +118,25 @@ function stkShapePath(ctx, x, y, w, shape) {
   } else ctx.rect(x, y, w, w);
 }
 
+// 畫好的貼圖 canvas → WebP（不支援 WebP 輸出的瀏覽器，例如舊版 Safari，改用 PNG）
+function stickerCanvasBlob(out) {
+  return new Promise((resolve) => out.toBlob((b) => {
+    if (b && b.type === 'image/webp') return resolve(b);
+    out.toBlob(resolve, 'image/png');
+  }, 'image/webp', 0.9));
+}
+// 上傳並存進「我的貼圖」，andSend 時順便傳到目前的聊天室
+async function saveStickerBlob(b, andSend) {
+  if (!b) throw new Error('貼圖產生失敗');
+  const ext = b.type === 'image/webp' ? '.webp' : '.png';
+  const up = await uploadXHR(new File([b], 'sticker' + ext, { type: b.type }));
+  await loadStickers().catch(() => (STK.list = STK.list || []));
+  const { sticker, existed } = await api('POST', '/api/stickers', { url: up.url, w: STK_SIZE, h: STK_SIZE });
+  if (!existed) STK.list.unshift(sticker);
+  if (andSend && sendCustomSticker(sticker)) toast('已存進我的貼圖並傳送');
+  else toast('已存進我的貼圖');
+}
+
 async function stickerMaker(blob) {
   if (!/^image\//.test(blob.type || 'image/')) return toast('請選擇圖片檔');
   let src;
@@ -127,7 +148,7 @@ async function stickerMaker(blob) {
   const C = 600;                                   // 編輯畫布的座標尺寸（裁切框 = 中間的 SQ 正方形）
   const PAD = 40, SQ = C - PAD * 2;
   const base = Math.max(SQ / iw, SQ / ih);
-  const st = { zoom: 1, shape: 'round', border: true, ox: 0, oy: 0 };
+  const st = { zoom: 1, shape: 'round', border: true, ox: 0, oy: 0, cut: null, cutWhite: null, busy: false };
   const scale = () => base * st.zoom;
   const clamp = () => {
     const w = iw * scale(), hh = ih * scale();
@@ -139,6 +160,7 @@ async function stickerMaker(blob) {
   // 畫出貼圖本體：(x0, y0) 是裁切框左上角，k 是縮放倍率
   const drawSticker = (ctx, x0, y0, k) => {
     const side = SQ * k;
+    if (st.shape === 'cut' && st.cut) return drawCutout(ctx, x0, y0, k, side);
     const b = st.border ? side * 0.045 : 0;
     ctx.save();
     if (st.border) {
@@ -153,6 +175,40 @@ async function stickerMaker(blob) {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, x0 + (st.ox - PAD) * k, y0 + (st.oy - PAD) * k, iw * scale() * k, ih * scale() * k);
     ctx.restore();
+  };
+
+  // 去背模式：主體四周描一圈白邊（貼紙感），不套形狀
+  const drawCutout = (ctx, x0, y0, k, side) => {
+    const dx = x0 + (st.ox - PAD) * k, dy = y0 + (st.oy - PAD) * k, dw = iw * scale() * k, dh = ih * scale() * k;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0, y0, side, side); ctx.clip();
+    ctx.imageSmoothingQuality = 'high';
+    if (st.border) {
+      const r = side * 0.03;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = side * 0.02; ctx.shadowOffsetY = side * 0.006;
+      ctx.drawImage(st.cutWhite, dx, dy, dw, dh);
+      ctx.restore();
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        ctx.drawImage(st.cutWhite, dx + Math.cos(a) * r, dy + Math.sin(a) * r, dw, dh);
+      }
+    }
+    ctx.drawImage(st.cut, dx, dy, dw, dh);
+    ctx.restore();
+  };
+  const runCut = async (point) => {
+    if (st.busy) return;
+    st.busy = true; drawStatus();
+    try {
+      st.cut = await removeBackground(img, iw, ih, point);
+      st.cutWhite = silhouette(st.cut);
+      st.shape = 'cut';
+    } catch (e) {
+      if (!st.cut) st.shape = st.prevShape || 'round';
+      toast(e.message || '去背失敗');
+    }
+    st.busy = false; drawStatus(); drawSeg(); render();
   };
 
   const canvas = h('canvas', { class: 'stk-canvas', width: C, height: C });
@@ -182,12 +238,14 @@ async function stickerMaker(blob) {
   const pts = new Map();
   let pinch = null;
   const toCanvas = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * C / r.width, (e.clientY - r.top) * C / r.height]; };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, toCanvas(e)); pinch = null; });
+  let tap = null;
+  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, toCanvas(e)); pinch = null; tap = pts.size === 1 ? { p: toCanvas(e), t: Date.now() } : null; });
   canvas.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId)) return;
     const p = toCanvas(e);
     if (pts.size === 1) {
       const [x0, y0] = pts.get(e.pointerId);
+      if (tap && Math.hypot(p[0] - tap.p[0], p[1] - tap.p[1]) > 8) tap = null;
       st.ox += p[0] - x0; st.oy += p[1] - y0; clamp(); render();
       pts.set(e.pointerId, p);
     } else if (pts.size === 2) {
@@ -198,7 +256,15 @@ async function stickerMaker(blob) {
       else setZoom(pinch.z * d / pinch.d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     }
   });
-  const up = (e) => { pts.delete(e.pointerId); pinch = null; };
+  const up = (e) => {
+    pts.delete(e.pointerId); pinch = null;
+    // 去背模式下點一下照片：以那個點重新選取主體
+    if (e.type === 'pointerup' && tap && st.shape === 'cut' && Date.now() - tap.t < 400) {
+      const [x, y] = tap.p;
+      runCut({ x: (x - st.ox) / (iw * scale()), y: (y - st.oy) / (ih * scale()) });
+    }
+    tap = null;
+  };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = toCanvas(e); setZoom(st.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08), x, y); }, { passive: false });
@@ -206,33 +272,30 @@ async function stickerMaker(blob) {
   const zoomIn = h('input', { type: 'range', min: '1', max: '5', step: '0.01', value: '1', 'aria-label': '縮放', oninput: () => setZoom(Number(zoomIn.value)) });
   const shapeSeg = h('div', { class: 'seg stk-seg' });
   const drawSeg = () => shapeSeg.replaceChildren(...STK_SHAPES.map(([id, name]) =>
-    h('button', { class: st.shape === id ? 'on' : '', onclick: () => { st.shape = id; drawSeg(); render(); } }, name)));
+    h('button', { class: st.shape === id ? 'on' : '', disabled: st.busy, onclick: () => {
+      if (id === 'cut' && !st.cut) { st.prevShape = st.shape; st.shape = 'cut'; drawSeg(); return runCut(); }
+      st.shape = id; drawSeg(); render(); drawStatus();
+    } }, name)));
   drawSeg();
+  const tipEl = h('p', { class: 'stk-tip' });
+  const drawStatus = () => {
+    tipEl.classList.toggle('busy', st.busy);
+    tipEl.textContent = t(st.busy ? (BGR.seg ? '去背中…' : '第一次使用要下載去背模型（約 20MB），請稍候…')
+      : st.shape === 'cut' ? '點一下照片裡想保留的主體，可以重新選取' : '拖曳移動照片，用滑桿或雙指縮放');
+  };
+  drawStatus();
   const borderIn = h('input', { type: 'checkbox', checked: st.border, onchange: () => { st.border = borderIn.checked; render(); } });
 
-  const exportBlob = () => new Promise((resolve) => {
+  const exportBlob = () => {
     const out = h('canvas', { width: STK_SIZE, height: STK_SIZE });
     drawSticker(out.getContext('2d'), 0, 0, STK_SIZE / SQ);
-    out.toBlob((b) => {
-      if (b && b.type === 'image/webp') return resolve(b);
-      out.toBlob(resolve, 'image/png');           // 不支援 WebP 輸出的瀏覽器（舊版 Safari）改用 PNG
-    }, 'image/webp', 0.9);
-  });
-  const save = async (andSend) => {
-    const b = await exportBlob();
-    if (!b) throw new Error('貼圖產生失敗');
-    const ext = b.type === 'image/webp' ? '.webp' : '.png';
-    const up = await uploadXHR(new File([b], 'sticker' + ext, { type: b.type }));
-    await loadStickers().catch(() => (STK.list = STK.list || []));
-    const { sticker, existed } = await api('POST', '/api/stickers', { url: up.url, w: STK_SIZE, h: STK_SIZE });
-    if (!existed) STK.list.unshift(sticker);
-    if (andSend && sendCustomSticker(sticker)) toast('已存進我的貼圖並傳送');
-    else toast('已存進我的貼圖');
+    return stickerCanvasBlob(out);
   };
+  const save = async (andSend) => saveStickerBlob(await exportBlob(), andSend);
 
   const body = h('div', { class: 'stk-maker' },
     h('div', { class: 'stk-stage' }, canvas),
-    h('p', { class: 'stk-tip' }, '拖曳移動照片，用滑桿或雙指縮放'),
+    tipEl,
     h('label', { class: 'stk-row' }, h('span', {}, '縮放'), zoomIn),
     h('div', { class: 'stk-row' }, h('span', {}, '形狀'), shapeSeg),
     h('label', { class: 'stk-row stk-check' }, borderIn, h('span', {}, '加白邊')),

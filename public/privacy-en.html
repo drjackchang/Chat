@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacy Policy</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<main>
+  <div class="top"><img src="/icon-192.png" alt=""><b data-k="name">Lian</b><a href="/privacy.html" lang="zh-Hant">繁體中文</a><a href="/">Back to app →</a></div>
+  <h1>Privacy Policy</h1>
+  <div class="meta">Last updated: December 10, 2026 · Operator: <span data-k="operator">Lian</span></div>
+
+  <section>
+    <h2>1. A self-hosted messaging service</h2>
+    <p><span data-k="name">Lian</span> runs on a server owned by its operator (<span data-k="operator">Lian</span>). Your data is stored only on that server. It is never sold or given to advertisers, and no third-party analytics or tracking tools are used.</p>
+  </section>
+
+  <section>
+    <h2>2. What we collect</h2>
+    <ul>
+      <li><b>Account data</b>: your ID, display name, profile photo and status message. Passwords are stored as salted hashes (scrypt); no one can see your original password.</li>
+      <li><b>Content you send</b>: text messages, stickers, photos, videos, voice messages, files, reactions and read status.</li>
+      <li><b>Contact data</b>: your friends list, the circles you create, and the nicknames, companies, notes and tags you write for your contacts. Only you can see these.</li>
+      <li><b>Push subscriptions</b>: when you turn on notifications, the push endpoint and encryption keys provided by your browser or operating system.</li>
+      <li><b>Last seen</b>: the time you were last online, used to show “Online / Active 5 min ago”.</li>
+      <li><b>Location</b>: only when you tap “Share location”, your current location is sent once as a message to that chat. The app never tracks your location in the background.</li>
+      <li><b>Calls</b>: voice and video calls are encrypted and sent directly between devices (WebRTC). The server never records audio or video; it only logs the call time and whether it was answered. On restricted networks, a call may be relayed in encrypted form through a relay server set up by the operator (for example Cloudflare).</li>
+      <li><b>AI stickers</b>: when you create a sticker with AI, the text description you type is sent to the AI server configured by the operator to generate the image. Automatic background removal runs on your own device, so your photo is not uploaded for it.</li>
+      <li><b>Reports</b>: when you report someone or are reported, the reported message and a snapshot of the surrounding conversation are kept for the admin to review.</li>
+    </ul>
+    <p class="note">The server software does not log your IP address. If the operator uses a reverse proxy such as Cloudflare or Synology, those services may keep connection logs under their own policies.</p>
+  </section>
+
+  <section>
+    <h2>3. How we use your data</h2>
+    <ul>
+      <li>Only to provide the chat service: delivering messages, syncing your devices and showing notifications.</li>
+      <li>Admins look at reported content only when handling reports or violations.</li>
+      <li>No advertising and no marketing profiles.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. Encryption and security</h2>
+    <ul>
+      <li>Connections are encrypted with HTTPS / WSS.</li>
+      <li>Notification content is encrypted with Web Push before being handed to Apple, Google or Mozilla push services, which cannot read it. You can also turn off “Show message content” so notifications only say “You have a new message”.</li>
+      <li>Messages are <b>not</b> end-to-end encrypted. They are stored on the operator’s server, and the server administrator can technically access them. Please don’t send anything you wouldn’t want the operator to see.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>5. Sharing with third parties</h2>
+    <p>Apart from the push services, call relay and AI server mentioned above, and where required by law, we never share your data with any third party.</p>
+  </section>
+
+  <section>
+    <h2>6. Retention and deleting your account</h2>
+    <ul>
+      <li>Your data is kept until you delete your account.</li>
+      <li>You can permanently delete your account at any time in Settings → Delete account. The following is deleted immediately: your profile, profile photo, all messages and files you sent, friends list, circles, contact notes, push subscriptions and login sessions.</li>
+      <li>Messages other people sent to you belong to them and stay in their chat history.</li>
+      <li>Evidence snapshots tied to a report are kept until the report is handled, to protect other users.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>7. Children</h2>
+    <p>This service is not intended for children under 13, and we do not knowingly collect data from children.</p>
+  </section>
+
+  <section>
+    <h2>8. Contact us</h2>
+    <p>For any privacy questions, or to access, correct or delete your data, contact: <a data-k="contact" href="#">the admin</a></p>
+  </section>
+</main>
+<script src="/legal.js"></script>
+</body>
+</html>
