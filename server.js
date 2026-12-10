@@ -209,7 +209,11 @@ const cfg = {
   inviteCode: () => getSetting('inviteCode') ?? INVITE_CODE,
   operatorName: () => getSetting('operatorName') ?? OPERATOR_NAME,
   contactEmail: () => getSetting('contactEmail') ?? CONTACT_EMAIL,
-  aiBaseUrl: () => (getSetting('aiBaseUrl') ?? process.env.AI_BASE_URL ?? '').trim().replace(/\/+$/, ''),
+  // 只填了主機和埠號（例如 http://192.168.1.20:1234）時自動補上 /v1，LM Studio、Ollama 的 OpenAI 相容 API 都在那裡
+  aiBaseUrl: () => {
+    const u = (getSetting('aiBaseUrl') ?? process.env.AI_BASE_URL ?? '').trim().replace(/\/+$/, '');
+    return u && /^https?:\/\/[^/]+$/i.test(u) ? u + '/v1' : u;
+  },
   aiModel: () => (getSetting('aiModel') ?? process.env.AI_MODEL ?? '').trim(),
   aiImageModel: () => (getSetting('aiImageModel') ?? process.env.AI_IMAGE_MODEL ?? '').trim(),
   blockedWords: () => (getSetting('blockedWords') || '').split(/[\n,，]/).map((w) => w.trim()).filter(Boolean),
