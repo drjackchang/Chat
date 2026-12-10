@@ -18,6 +18,7 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
@@ -278,6 +279,7 @@ async function loadFriends() {
   friends.forEach(cacheUser);
 }
 function logout(expired, message) {
+  STK.list = null; STK.editing = false;
   if (S.token && !expired) {
     const tok = S.token;
     disablePush(tok).finally(() => fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } }).catch(() => {}));
@@ -817,6 +819,8 @@ function msgEl(m, prev, chat) {
   if (m.removed) bubble = h('div', { class: 'bubble deleted' }, '此訊息已被管理員移除');
   else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
   else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '已封鎖使用者的訊息・點一下顯示');
+  else if (m.type === 'sticker' && m.attachment) bubble = h('div', { class: 'bubble sticker custom' },
+    h('img', { src: m.attachment.url, alt: '貼圖', loading: 'lazy', draggable: 'false', width: 160, height: 160 }));
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
   else if (m.type === 'image') {
     const a = m.attachment;
@@ -914,6 +918,8 @@ function messageMenu(m, x, y) {
     m.type === 'text' ? menuItem('複製', 'copy', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'))) : null,
     menuItem('轉傳', 'forward', () => forwardModal(m)),
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
+    m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
+    m.type === 'image' ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
     m.attachment ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
     mine && m.type === 'text' ? menuItem('編輯', 'edit', () => startEdit(m)) : null,
     mine ? menuItem('收回', 'trash', async () => { if (await confirmBox('要收回這則訊息嗎？所有人都將看不到內容。')) wsSend({ type: 'unsend', messageId: m.id }); }, true) : null,
@@ -1024,16 +1030,13 @@ function togglePicker() {
       h('button', { class: tab === 'emoji' ? 'on' : '', onclick: () => { tab = 'emoji'; draw(); } }, '表情符號'),
       h('button', { class: tab === 'sticker' ? 'on' : '', onclick: () => { tab = 'sticker'; draw(); } }, '貼圖'));
     grid.className = 'picker-grid' + (tab === 'sticker' ? ' stickers' : '');
-    grid.replaceChildren(...(tab === 'emoji' ? EMOJIS : STICKERS).map((em) => h('button', { onclick: () => {
-      if (tab === 'emoji') {
-        const i = R.input.selectionStart ?? R.input.value.length;
-        R.input.value = R.input.value.slice(0, i) + em + R.input.value.slice(R.input.selectionEnd ?? i);
-        R.input.selectionStart = R.input.selectionEnd = i + em.length;
-        onInput(); R.input.focus();
-      } else if (wsReady()) {
-        wsSend({ type: 'send', chatId: S.active, msgType: 'sticker', text: em });
-        picker.remove();
-      }
+    if (tab === 'sticker') return grid.replaceChildren(...stickerPickerItems(() => picker.remove(), () => { if (picker.isConnected && tab === 'sticker') draw(); }));
+    STK.editing = false;
+    grid.replaceChildren(...EMOJIS.map((em) => h('button', { onclick: () => {
+      const i = R.input.selectionStart ?? R.input.value.length;
+      R.input.value = R.input.value.slice(0, i) + em + R.input.value.slice(R.input.selectionEnd ?? i);
+      R.input.selectionStart = R.input.selectionEnd = i + em.length;
+      onInput(); R.input.focus();
     } }, em)));
   };
   const picker = h('div', { class: 'picker' }, tabs, grid);

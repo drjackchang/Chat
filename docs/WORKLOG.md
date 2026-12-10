@@ -130,9 +130,20 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 - **實作**：三份獨立樣式表 `style.css`、`theme-neon.css`、`theme-paper.css`。`theme-boot.js` 在畫面出來前先套用使用者選的風格，避免閃一下。
 - **改名 Lian 連**：
   - 已改：畫面、通知、法律頁面、PWA 名稱、iOS App 名稱，以及 Bundle ID（`com.drjackchang.lian`）。
-  - 沿用舊名：`linkup.db`、瀏覽器的 `linkup.*` 設定鍵、compose 服務名稱。這樣舊使用者不會被登出，也不用搬資料。
+  - 沿用舊名：`linkup.db`、瀏覽器的 `linkup.*` 設定鍵。compose 服務名稱已在部署前改成 `lian`。這樣舊使用者不會被登出，也不用搬資料。
 - **霓光鏈 Icon**：已套用到 favicon、PWA 圖示（192／512）、Apple 主畫面圖示、iOS 的 1024 滿版圖示、深色啟動畫面和離線頁。
 - **截圖**：`docs/screenshots/v7-*.png`
+
+### 10. NAS 實際部署、照片做貼圖
+- **NAS 部署完成**：Synology Container Manager（專案 `lian`，路徑 `/docker/lian`）＋ Cloudflare Tunnel（`chat.網域` → `lian:3000`）。步驟整理在 `docs/NAS-SETUP.md`。
+  - 新版 Cloudflare 要先讓 Tunnel 連上才能設定網址；路由類型選「Published application」。
+  - 建議在 compose 加 `./public:/app/public:ro`，之後只改畫面的更新不用重新建置。
+- **小修正**：人脈網絡沒有人時，提示改成上方小卡片，不再蓋住「我」；左側欄的「風格」「深色／淺色」按鈕加上文字。
+- **照片做貼圖**（`public/stickers.js`、`public/stickers.css`，三種風格共用）：
+  - 入口：貼圖面板「貼圖」分頁的「照片做貼圖」；聊天裡的圖片長按（右鍵）「做成貼圖」；別人的自製貼圖長按「加入我的貼圖」。
+  - 裁切器：拖曳移動、滑桿／雙指／滾輪縮放；方形、圓角、圓形；可加白邊。輸出 512×512 WebP（不支援時 PNG）。
+  - 伺服器：新資料表 `stickers`，API `GET/POST /api/stickers`、`DELETE /api/stickers/:id`；每人上限 300 張。檔案仍有訊息或貼圖包在用時不會被刪；刪除帳號時一併刪除。
+  - 測試：貼圖 API 與介面 20 項（含權限、重複、刪檔、帳號刪除）全過。
 
 ---
 

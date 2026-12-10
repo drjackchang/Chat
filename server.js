@@ -167,6 +167,15 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stickers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  w INTEGER NOT NULL DEFAULT 0,
+  h INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
 `);
 // ── 舊資料庫升級：使用者角色與停權
 {
@@ -798,7 +807,8 @@ function unlinkUploads(urls) {
   for (const url of new Set(urls)) {
     if (!url || !UPLOAD_RE.test(url)) continue;
     const used = q(`SELECT 1 FROM messages WHERE attachment LIKE ? AND deleted = 0
-                    UNION SELECT 1 FROM users WHERE avatar = ? UNION SELECT 1 FROM chats WHERE avatar = ? LIMIT 1`).get(`%"${url}"%`, url, url);
+                    UNION SELECT 1 FROM users WHERE avatar = ? UNION SELECT 1 FROM chats WHERE avatar = ?
+                    UNION SELECT 1 FROM stickers WHERE url = ? LIMIT 1`).get(`%"${url}"%`, url, url, url);
     if (used) continue;
     fs.rm(path.join(UPLOAD_DIR, path.basename(url)), { force: true }, () => {});
   }
@@ -818,7 +828,8 @@ route('DELETE', '/api/me', ({ user, body }) => {
   const uid = user.id;
   const related = relatedUsers(uid);
   const chats = q('SELECT c.* FROM chat_members m JOIN chats c ON c.id = m.chat_id WHERE m.user_id = ?').all(uid);
-  const files = [user.avatar, ...attachmentUrls(q('SELECT attachment FROM messages WHERE sender_id = ? AND attachment IS NOT NULL').all(uid))];
+  const files = [user.avatar, ...attachmentUrls(q('SELECT attachment FROM messages WHERE sender_id = ? AND attachment IS NOT NULL').all(uid)),
+    ...q('SELECT url FROM stickers WHERE user_id = ?').all(uid).map((r) => r.url)];
   db.exec('BEGIN');
   try {
     q('UPDATE chats SET pinned_message_id = NULL WHERE pinned_message_id IN (SELECT id FROM messages WHERE sender_id = ?)').run(uid);
@@ -987,7 +998,7 @@ function unreadTotal(uid) {
             WHERE msg.id > m.last_read_id AND msg.sender_id IS NOT NULL AND msg.sender_id != ? AND msg.deleted = 0 AND m.muted = 0`).get(uid, uid).n;
 }
 function msgPreviewText(m) {
-  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}` }[m.type] || m.text;
+  return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}` }[m.type] || m.text;
 }
 function sendPush(sub, payload) {
   return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: 24 * 3600, urgency: 'high' })
@@ -1070,6 +1081,32 @@ route('POST', '/api/push/test', async ({ user }) => {
   const payload = { title: `${SERVER_NAME} 推播測試`, body: '成功了！App 關掉時也會收到新訊息通知。', tag: 'test', icon: '/icon-192.png', test: true };
   const results = await Promise.allSettled([...subs.map((s) => sendPush(s, payload)), ...devs.map((d) => sendApns(d, payload))]);
   return { sent: results.filter((r) => r.status === 'fulfilled').length, total: subs.length + devs.length };
+});
+
+// ── 自製貼圖（每個人自己的貼圖包）
+const STICKER_EXT = /\.(png|webp|jpe?g|gif)$/;
+const MAX_STICKERS = 300;
+const stickerOut = (r) => ({ id: r.id, url: r.url, w: r.w, h: r.h });
+route('GET', '/api/stickers', ({ user }) => ({
+  stickers: q('SELECT * FROM stickers WHERE user_id = ? ORDER BY id DESC').all(user.id).map(stickerOut),
+}));
+route('POST', '/api/stickers', ({ user, body }) => {
+  const url = String(body.url || '');
+  if (!UPLOAD_RE.test(url) || !STICKER_EXT.test(url)) fail(400, '貼圖必須是圖片');
+  if (!fs.existsSync(path.join(UPLOAD_DIR, path.basename(url)))) fail(404, '找不到這張圖片');
+  const dup = q('SELECT * FROM stickers WHERE user_id = ? AND url = ?').get(user.id, url);
+  if (dup) return { sticker: stickerOut(dup), existed: true };
+  if (q('SELECT COUNT(*) AS n FROM stickers WHERE user_id = ?').get(user.id).n >= MAX_STICKERS) fail(400, `貼圖最多 ${MAX_STICKERS} 張，請先刪掉一些`);
+  const w = Math.min(4096, Math.max(0, Number(body.w) || 0)), hh = Math.min(4096, Math.max(0, Number(body.h) || 0));
+  const id = Number(q('INSERT INTO stickers (user_id, url, w, h, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, url, w, hh, Date.now()).lastInsertRowid);
+  return { sticker: stickerOut(q('SELECT * FROM stickers WHERE id = ?').get(id)) };
+});
+route('DELETE', '/api/stickers/:id', ({ user, params }) => {
+  const r = q('SELECT * FROM stickers WHERE id = ? AND user_id = ?').get(Number(params.id), user.id);
+  if (!r) fail(404, '找不到這張貼圖');
+  q('DELETE FROM stickers WHERE id = ?').run(r.id);
+  unlinkUploads([r.url]);
+  return { ok: true };
 });
 
 // ── 上傳
@@ -1202,6 +1239,11 @@ const wsHandlers = {
     if (['image', 'video', 'audio', 'file'].includes(type)) {
       att = cleanAttachment(d.attachment);
       if (!att) return;
+    } else if (type === 'sticker' && d.attachment) {
+      // 自製貼圖：只接受上傳區裡的圖片
+      att = cleanAttachment(d.attachment);
+      if (!att || !STICKER_EXT.test(att.url)) return;
+      text = '';
     } else if (!text.trim()) return;
     if (type === 'sticker') text = text.slice(0, 32);
     else text = filterText(text);
