@@ -17,7 +17,7 @@ const config: CapacitorConfig = {
   },
   ios: {
     contentInset: 'never',
-    backgroundColor: '#f4efe4',
+    backgroundColor: '#eef0f3',
     limitsNavigationsToAppBoundDomains: false,
   },
   plugins: {

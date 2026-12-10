@@ -3,8 +3,8 @@
   "short_name": "LinkUp",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4efe4",
-  "theme_color": "#f4efe4",
+  "background_color": "#eef0f3",
+  "theme_color": "#ffffff",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

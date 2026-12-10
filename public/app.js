@@ -65,14 +65,14 @@ const EMOJIS = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 �
 const STICKERS = ['😆', '🥰', '😭', '😡', '🤔', '😴', '🥳', '😱', '🙏', '👍', '👌', '🎉', '❤️', '💯', '🔥', '🤣', '😎', '🤗', '🥺', '😤', '🐶', '🐱', '🐻', '🐼', '🐰', '🐧', '🦄', '🌈', '☕', '🍻', '🎂', '💪'];
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const THEMES = [
-  { id: 'shu', name: '朱', a: '#c23a2b', d: '#e06450' },
-  { id: 'ai', name: '藍', a: '#2b4c7e', d: '#7c9bd1' },
-  { id: 'matsu', name: '松', a: '#2f6b4f', d: '#6fae8c' },
-  { id: 'kaki', name: '柿', a: '#c4661f', d: '#e08a4a' },
-  { id: 'fuji', name: '藤', a: '#6a4c8c', d: '#a88bc9' },
-  { id: 'sumi', name: '墨', a: '#2a2824', d: '#d9d2c3' },
+  { id: 'teal', name: '青綠', a: '#0f8b7d', d: '#1fa595' },
+  { id: 'blue', name: '海藍', a: '#2563eb', d: '#3b82f6' },
+  { id: 'green', name: '草綠', a: '#16a34a', d: '#22a356' },
+  { id: 'orange', name: '橙', a: '#ea6a1f', d: '#e8772f' },
+  { id: 'rose', name: '莓紅', a: '#e11d63', d: '#e5397a' },
+  { id: 'graphite', name: '石墨', a: '#334155', d: '#64748b' },
 ];
-const AV_COLORS = ['#b5523b', '#a0703a', '#8a7a3a', '#4f7a5a', '#3e7480', '#4a6390', '#6e5a8a', '#97506a', '#5f6b4a', '#6b625a'];
+const AV_COLORS = ['#f2994a', '#eb5757', '#e0609a', '#9b6be0', '#5b7cf0', '#2d9cdb', '#1fb5a6', '#27ae60', '#c99a2e', '#6b7a8f'];
 
 // ── 狀態
 const S = {
@@ -84,7 +84,7 @@ const S = {
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
-  settings: Object.assign({ theme: 'auto', palette: 'shu', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
+  settings: Object.assign({ theme: 'auto', palette: 'teal', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
   menu: null,
 };
@@ -178,7 +178,7 @@ function applySettings() {
   root.dataset.font = S.settings.font;
   const th = THEMES.find((t) => t.id === S.settings.palette) || THEMES[0];
   root.style.setProperty('--accent', dark ? th.d : th.a);
-  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#171614' : '#f4efe4');
+  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#16191e' : '#ffffff');
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 

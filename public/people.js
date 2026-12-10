@@ -9,7 +9,7 @@ const KINDS = {
   social: { label: '交友圈', short: '交友', icon: '友', desc: '興趣社團、運動夥伴、朋友圈' },
   project: { label: '專案', short: '專案', icon: '案', desc: '工作專案、活動籌備、短期任務' },
 };
-const CIRCLE_COLORS = ['#c23a2b', '#c4661f', '#b08a2e', '#6b7a2e', '#2f6b4f', '#2e6e80', '#2b4c7e', '#6a4c8c', '#9e2a4a', '#5a5650'];
+const CIRCLE_COLORS = ['#ef5a5a', '#f2994a', '#e6b422', '#27ae60', '#1fb5a6', '#2d9cdb', '#5b7cf0', '#9b6be0', '#e0609a', '#6b7a8f'];
 // 圈子以名稱第一個字當成印章
 const seal = (c) => Array.from((c?.name || '').trim())[0] || '圈';
 const CIRCLE_EMOJIS = ['🏠', '💼', '🍻', '🎓', '⛰️', '🎮', '📚', '🏃', '🎨', '🎵', '✈️', '🍜', '💡', '🚀', '🛠️', '📈', '❤️', '⚽', '🐾', '🌱', '🎬', '📷', '🧗', '🏸'];
