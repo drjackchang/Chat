@@ -384,7 +384,8 @@ function renderShell() {
 function renderRail() {
   R.railMe.replaceChildren(avatar(S.me.avatar, S.me.displayName, S.me.id, 40, true));
   for (const [k, b] of Object.entries(R.railBtns)) b.classList.toggle('active', S.view === k);
-  R.themeBtn.replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'));
+  const dark = document.documentElement.dataset.theme === 'dark';
+  R.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'), h('em', {}, dark ? '淺色' : '深色'));
 }
 function setView(v) {
   if (v === 'people' && S.active) { S.active = null; S.showInfo = false; R.shell.classList.remove('in-chat'); }

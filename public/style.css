@@ -157,7 +157,6 @@ textarea.input { resize: vertical; min-height: 70px; line-height: 1.55; }
 .rail-btn .icon { width: 22px; height: 22px; }
 .rail-btn:hover { color: #fff; background: var(--nav-hover); }
 .rail-btn.active { color: #fff; background: color-mix(in srgb, var(--accent) 85%, var(--nav)); }
-.rail-btn.theme-btn em { display: none; }
 .rail .me { margin-top: 8px; border-radius: 50%; }
 .rail .me .av .dot, .rail .av .dot { border-color: var(--nav); }
 .rail-sep { width: 28px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .1); margin: 8px 0; }
@@ -449,11 +448,15 @@ mark { background: color-mix(in srgb, #ffcf33 50%, transparent); color: inherit;
 .net-tools .fchip { box-shadow: none; }
 .net-tools .fchip.on { background: var(--accent-soft); color: var(--accent); }
 .net-hint { position: absolute; left: 50%; top: 80px; transform: translateX(-50%); font-size: .74em; color: var(--faint); white-space: nowrap; pointer-events: none; }
-.net-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 6px; pointer-events: none; }
-.net-empty > * { pointer-events: auto; justify-self: center; }
 .net-empty .big { width: 68px; height: 68px; background: var(--accent-soft); color: var(--accent); border-radius: 20px; display: grid; place-items: center; font-size: 2em; font-weight: 800; margin-bottom: 8px; }
 .net-empty b { font-size: 1.15em; }
 .net-empty p { color: var(--muted); margin: 0 0 10px; }
+.net-empty { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); width: min(440px, calc(100% - 32px)); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 14px; padding: 14px 16px; text-align: left; background: var(--card, var(--panel)); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow-sm); z-index: 2; }
+.net-empty .big { grid-row: span 2; width: 48px !important; height: 48px !important; margin: 0 !important; font-size: 1.5em !important; display: grid; place-items: center; }
+.net-empty b { grid-column: 2; }
+.net-empty p { grid-column: 2; margin: 0 !important; font-size: .88em; }
+.net-empty .btn { grid-column: 3; grid-row: 1 / span 2; }
+@media (max-width: 760px) { .net-empty { top: 16px; } }
 
 /* ── 資訊面板 */
 .info { width: 330px; display: flex; flex-direction: column; flex: none; min-height: 0; border-left: 1px solid var(--border); }

@@ -624,7 +624,7 @@ function buildNetwork() {
       iconBtn('zoomOut', () => { const r = svg.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 0.8); }, '縮小'),
       iconBtn('maximize', () => fitGraph(true), '全部顯示'),
       iconBtn('refresh', () => { NET.pos.clear(); graphRefresh(); requestAnimationFrame(() => fitGraph(false)); }, '重新排列')),
-    h('div', { class: 'net-hint' }, '點人看人脈卡・點圈子聚焦・雙擊開聊・拖曳移動・滾輪縮放'),
+    ids.length ? h('div', { class: 'net-hint' }, '點人看人脈卡・點圈子聚焦・雙擊開聊・拖曳移動・滾輪縮放') : null,
     !ids.length ? h('div', { class: 'net-empty' }, h('div', { class: 'big' }, '人'), h('b', {}, '你的人脈網絡還是一顆種子'), h('p', {}, '加好友、建立圈子，網絡就會長出來。'),
       h('button', { class: 'btn primary', onclick: findPeopleModal }, '加好友')) : null);
 

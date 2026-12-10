@@ -1,5 +1,5 @@
 // Lian Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'lian-v8';
+const CACHE = 'lian-v9';
 const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
