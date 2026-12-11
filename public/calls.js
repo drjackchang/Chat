@@ -77,6 +77,7 @@ async function acceptCall() {
   const c = CALL.cur;
   if (!c || c.role !== 'callee' || c.state !== 'incoming') return;
   stopTone();
+  nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
   c.state = 'connecting'; renderCallUI();
   step(c, '按接聽');
   try { c.local = await getMedia(c.video); } catch (e) {
@@ -193,7 +194,10 @@ async function handleCallEvent(ev) {
       const chat = await ensureChat(ev.chatId);
       if (!chat || CALL.cur) return;
       CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user', t0: Date.now() };
-      callUI(); startTone('ring');
+      callUI();
+      // 在原生來電畫面已經按了接聽：直接接起，不再響鈴
+      if (typeof takeNativeAutoAnswer === 'function' && takeNativeAutoAnswer(ev.callId)) { step(CALL.cur, '原生畫面接聽'); acceptCall(); break; }
+      startTone('ring');
       if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted' && !pushActive()) {
         try { new Notification(userOf(ev.from).displayName, { body: t(ev.video ? '視訊來電' : '語音來電'), tag: 'call-' + ev.callId }); } catch { /* ignore */ }
       }
@@ -265,6 +269,7 @@ function endCallLocal() {
   if (c.id && c.state === 'connecting' && !c.startedAt) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: c.steps || [] });
   clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
   nativeCallEnd(c);
+  if (c.role === 'callee' && c.id) nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
   stopTone();
   clearInterval(c.clock);
   try { c.pc?.close(); } catch { /* ignore */ }

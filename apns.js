@@ -60,15 +60,15 @@ function session(env) {
   return ns;
 }
 
-function request(env, token, payload, collapseId) {
+function request(env, token, payload, collapseId, opts = {}) {
   return new Promise((resolve) => {
     let req;
     try {
       req = session(env).request({
         ':method': 'POST', ':path': `/3/device/${token}`,
         authorization: `bearer ${authToken()}`,
-        'apns-topic': bundleId, 'apns-push-type': 'alert', 'apns-priority': '10',
-        'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400),
+        'apns-topic': opts.topic || bundleId, 'apns-push-type': opts.pushType || 'alert', 'apns-priority': '10',
+        'apns-expiration': String(Math.floor(Date.now() / 1000) + (opts.ttl || 86400)),
         ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
         'content-type': 'application/json',
       });
@@ -90,14 +90,15 @@ function request(env, token, payload, collapseId) {
 /**
  * 送出一則推播。
  * env 未知時先試正式環境，若回 BadDeviceToken 再試測試環境（Xcode 直接安裝的版本用測試環境）。
+ * opts（選用）：{ pushType: 'voip', topic: '<bundle>.voip', ttl: 秒 }，來電用的 VoIP 推播。
  * 回傳 { ok, env, gone }：gone 代表這個 token 已失效，應該刪除。
  */
-async function send(token, env, payload, collapseId) {
+async function send(token, env, payload, collapseId, opts) {
   if (!enabled) return { ok: false, gone: false, reason: 'APNs 尚未設定' };
   const order = env === 'sandbox' ? ['sandbox'] : env === 'production' ? ['production'] : ['production', 'sandbox'];
   let last = null;
   for (const e of order) {
-    const r = await request(e, token, payload, collapseId);
+    const r = await request(e, token, payload, collapseId, opts);
     if (r.status === 200) return { ok: true, env: e, gone: false };
     last = r;
     if (r.status === 400 && r.reason === 'BadDeviceToken' && order.length > 1) continue;

@@ -24,6 +24,7 @@ const PUSH_SVC = ANDROID
 const appReady = () => typeof S !== 'undefined' && !!S.me;
 let apnsWaiter = null;     // 等待 registration 事件
 let pendingNativeChat = 0; // 冷啟動時點通知進來，登入完成後再開
+let nativeAutoAnswer = null; // 在原生來電畫面按了「接聽」：{ id, exp }，等網頁收到這通來電就自動接起
 
 if (NATIVE) {
   document.documentElement.classList.add('native');
@@ -45,6 +46,12 @@ if (NATIVE) {
     if (appReady()) { (S.chats.has(id) ? Promise.resolve() : loadChats()).then(() => openChat(id)); }
     else pendingNativeChat = id;
   });
+  // 原生來電畫面（Android）按「接聽」：App 冷啟動時用 getPendingAction 取得，已在背景時收到 callAction 事件
+  if (ANDROID) {
+    const LC = nativePlugin('LianCall');
+    LC?.addListener?.('callAction', nativeCallAction);
+    LC?.getPendingAction?.().then?.((a) => { if (a?.callId) nativeCallAction(a); }).catch?.(() => {});
+  }
   // Android 返回鍵：先交給 app.js 的 handleBack 關掉最上層的畫面；沒東西可關就退到背景（不結束 App，保留登入與連線）。
   // 有註冊這個監聽，Capacitor 就不會再用預設行為（直接關閉 App）。
   if (ANDROID) nativePlugin('App')?.addListener('backButton', () => {
@@ -104,7 +111,9 @@ async function nativeEnablePush({ quiet = false } = {}) {
       setTimeout(() => { if (apnsWaiter) { apnsWaiter = null; reject(new Error(PUSH_SVC.timeout)); } }, 20000);
       P.register().catch(reject);
     });
-    await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false });
+    const callUi = await nativeHasCallUi();
+    await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false, ...(ANDROID ? { callUi } : {}) });
+    if (callUi) { nativeSyncCallSession(); nativeCheckCallSetup(); }
     return true;
   } catch (e) {
     if (!quiet) toast('開啟推播失敗：' + e.message, 5000);
@@ -112,6 +121,7 @@ async function nativeEnablePush({ quiet = false } = {}) {
   }
 }
 async function nativeDisablePush(token = S.token) {
+  if (ANDROID) nativePlugin('LianCall')?.setSession?.({ origin: location.origin, token: '' }).catch?.(() => {});
   const t = localStorage.getItem(PUSH_SVC.store);
   if (!t || !token) return;
   await fetch(PUSH_SVC.api + '/unregister', {
@@ -119,6 +129,39 @@ async function nativeDisablePush(token = S.token) {
     body: JSON.stringify({ token: t }),
   }).catch(() => {});
 }
+// ── 原生來電畫面（Android，docs/NATIVE-CALLS.md「來電畫面」）
+/** 這個 App 版本有沒有原生來電畫面（舊版 App 沒有 capabilities 方法） */
+async function nativeHasCallUi() {
+  if (!ANDROID) return false;
+  try { return !!(await nativePlugin('LianCall')?.capabilities?.())?.incomingCallUi; } catch { return false; }
+}
+/** 讓鎖定畫面的「拒接」不用打開 App 就能通知伺服器 */
+function nativeSyncCallSession() {
+  if (S.token) nativePlugin('LianCall')?.setSession?.({ origin: location.origin, token: S.token }).catch?.(() => {});
+}
+/** Android 14 以上要允許「全螢幕通知」，來電才會在鎖定畫面跳出來；只問一次 */
+async function nativeCheckCallSetup() {
+  const LC = nativePlugin('LianCall');
+  try {
+    const r = await LC.callSetup();
+    if (r?.fullScreen !== false || localStorage.getItem('linkup.fsiAsked')) return;
+    localStorage.setItem('linkup.fsiAsked', '1');
+    if (await confirmBox(t('要讓來電在鎖定畫面直接跳出接聽畫面（像一般電話），請在接下來的設定頁開啟「允許全螢幕通知」。'))) LC.openCallSetup().catch(() => {});
+  } catch { /* 舊版 App */ }
+}
+function nativeCallAction(a) {
+  if (a?.action !== 'answer' || !a.callId) return;
+  nativeAutoAnswer = { id: String(a.callId), exp: Date.now() + 60000 };
+  if (typeof CALL !== 'undefined' && CALL.cur?.id === a.callId && CALL.cur.state === 'incoming') { nativeAutoAnswer = null; acceptCall(); }
+}
+/** calls.js 收到來電時問：是不是剛才在原生來電畫面按了接聽 */
+function takeNativeAutoAnswer(id) {
+  const a = nativeAutoAnswer;
+  if (!a || a.id !== id || a.exp < Date.now()) return false;
+  nativeAutoAnswer = null;
+  return true;
+}
+
 /** 登入完成後：開啟冷啟動時點的通知 */
 function openPendingNativeChat() {
   if (!pendingNativeChat) return;

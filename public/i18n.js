@@ -267,6 +267,7 @@ const EN = {
   // 好友邀請
   '{0} 個好友邀請': '{0} friend requests', '你和 {0} 已經是好友了': 'You and {0} are now friends',
   '已送出好友邀請給 {0}，對方同意後就是好友': 'Friend request sent to {0}. You’ll be friends once they accept.',
+  '要讓來電在鎖定畫面直接跳出接聽畫面（像一般電話），請在接下來的設定頁開啟「允許全螢幕通知」。': 'To show incoming calls on the lock screen like a phone call, turn on "Allow full screen notifications" on the next settings page.',
   '已拒絕好友邀請': 'Friend request declined', '已取消好友邀請': 'Friend request canceled', '{0} 想加你為好友': '{0} wants to add you as a friend',
   '好友邀請・{0}': 'Friend requests · {0}', '等待對方同意・{0}': 'Waiting for approval · {0}',
   '拒絕': 'Decline', '接受': 'Accept', '取消邀請': 'Cancel request', '已送出好友邀請': 'Request sent', '接受好友邀請': 'Accept request',

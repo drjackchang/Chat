@@ -61,6 +61,47 @@
   - 伺服器：`fcm.js`（不需套件，HTTP v1 API）、`fcm_tokens` 資料表、`/api/push/fcm` 與 `/api/push/fcm/unregister`，環境變數 `FCM_SERVICE_ACCOUNT_FILE`。`/api/config` 多了 `fcm: true|false`。
   - 推播通知頻道：`messages`（一般訊息）、`calls`（來電，最高重要性），由 `public/native.js` 建立。
 
+## 來電畫面（像一般電話：鎖定時也會叫醒螢幕、全螢幕顯示、響鈴到接聽或拒接）
+
+App 被關掉或手機鎖定時，來電不能只是通知列的一個小圖示。兩個平台都用系統的「來電」機制。
+
+### 伺服器（已完成，`server.js`、`apns.js`）
+
+- 來電推播的內容（兩個平台相同的欄位，值都是字串）：
+  `{ type: 'call', callId, chatId, name, video: '1'|'0', en: '1'|'0' }`
+  - `name`：要顯示的來電者名稱（有備註名就用備註名）；`en: '1'` 代表介面用英文。
+- 來電結束（對方取消、未接、拒接、在其他裝置接聽）會再送一則：`{ type: 'call_end', callId }`，收到就停止響鈴、關掉來電畫面。
+- **拒接（不打開 App）**：`POST /api/calls/:callId/decline`（帶 `Authorization: Bearer <登入 token>`）。只有被叫的人、而且還沒接聽時有效；其他情況也回 `{ ok: true }`。
+- **接聽**：打開 App，網頁版的 WebSocket 連上後，伺服器會重送這通來電（`call_invite`），網頁看到它是剛才按了接聽的那通就自動接起。
+
+### Android（已完成：`mobile/android/`，versionCode 3）
+
+- 註冊 FCM token 時多送 `callUi: true`（`LianCall.capabilities()` 有回 `incomingCallUi` 才送）。伺服器對這種裝置的來電改送**只有 data、最高優先權**的 FCM 推播；舊版 App 照舊收一般通知。
+- `LianMessagingService`（取代 Capacitor 推播外掛的服務）收到 `type: 'call'` → `IncomingCall.show()`：
+  - 通知頻道 `incoming_calls`：系統鈴聲、震動、鎖定畫面顯示；`CATEGORY_CALL`、`CallStyle`（接聽／拒接按鈕）、`FLAG_INSISTENT`（一直響）、45 秒自動消失。
+  - 鎖定或螢幕關著 → 全螢幕 `IncomingCallActivity`（點亮螢幕、不用解鎖就看得到誰打來）；手機使用中 → 上方跳出來電橫幅。
+  - App 正開在前景時不跳（網頁自己會顯示來電）。
+- 接聽 → 開 `MainActivity`（帶 `lian_call_action=answer`），主畫面暫時可以顯示在鎖定畫面上；`LianCall.end()` 時恢復。網頁用 `LianCall.getPendingAction()`／`callAction` 事件知道要自動接起。
+- 拒接 → `CallActionReceiver` 在背景呼叫 `/api/calls/:id/decline`（登入 token 由網頁用 `LianCall.setSession()` 存在 App 私有空間，登出時清掉）。
+- Android 14 以上要「允許全螢幕通知」：網頁第一次開推播時用 `LianCall.callSetup()` 檢查，沒開就問使用者，`LianCall.openCallSetup()` 開設定頁。
+
+### iOS（要在 Mac 上做：PushKit + CallKit）
+
+iOS 唯一能在鎖定畫面顯示「像電話一樣的來電」並叫醒 App 的方法是 **PushKit VoIP 推播 + CallKit**。伺服器端已經準備好，App 端要做：
+
+1. **Xcode 設定**：Signing & Capabilities → Background Modes 勾 **Voice over IP**、**Audio, AirPlay, and Picture in Picture**（Info.plist `UIBackgroundModes` 會有 `voip`、`audio`）。不需要新的金鑰：伺服器用現有的 .p8（Token-based）送 VoIP 推播，topic 是 `com.drjackchang.lian.voip`。
+2. **註冊 VoIP token**：App 啟動就建立 `PKPushRegistry(queue: .main)`，`desiredPushTypes = [.voip]`；拿到 token（hex 小寫）後交給網頁，網頁登入後呼叫 `POST /api/push/voip { token }`（登出時 `POST /api/push/voip/unregister { token }`）。建議做法：`LianCall` 外掛加 `voipToken()` 方法回傳 `{ token }`，`public/native.js` 在 iOS 開推播時一起註冊（網頁這邊我可以接，告訴我方法名稱就好）。
+3. **收到 VoIP 推播**（`didReceiveIncomingPushWith`）：**每一則都一定要立刻**呼叫 `CXProvider.reportNewIncomingCall`，否則 iOS 會殺掉 App，多次之後就再也收不到 VoIP 推播。
+   - `type == "call"`：UUID 用 callId 推導（同一個 callId 永遠同一個 UUID），`CXCallUpdate.remoteHandle = CXHandle(type: .generic, value: name)`、`localizedCallerName = name`、`hasVideo = video == "1"`。
+   - `type == "call_end"`：如果這通還在響 → `provider.reportCall(with: uuid, endedAt: nil, reason: .remoteEnded)`；如果找不到（已經結束）→ 仍要先 report 一通再立刻 `reportCall(... reason: .remoteEnded)`（Apple 規定）。
+4. **CXProviderDelegate**：
+   - `CXAnswerCallAction`：記下要接的 callId，`action.fulfill()`；把它交給網頁（例如 `notifyListeners("callAction", { action: "answer", callId, chatId })`，冷啟動時用 `getPendingAction()`，跟 Android 同一套介面，網頁已經寫好）。
+   - `CXEndCallAction`：如果還沒接 → 用存好的登入 token 呼叫 `POST /api/calls/:callId/decline`（網頁會用 `LianCall.setSession({ origin, token })` 給你，登出時 token 是空字串）；如果已經在通話中 → 通知網頁掛斷（可以加 `callAction` 的 `action: "end"`，網頁端我再補）。
+   - `didActivate audioSession`／`didDeactivate`：WebRTC 的聲音要在 CallKit 啟動音訊之後才會出來；`LianCall.start()` 不要自己再 `setActive`，交給 CallKit。
+5. **通話結束**：網頁呼叫 `LianCall.end()` 時對 CallKit 送 `CXEndCallAction`（`CXCallController.request`），系統的通話畫面才會消失。
+6. 有 VoIP token 的帳號，伺服器**不再**送一般 APNs 來電通知（避免跳兩次）。
+7. 送審注意：App Store 審核會檢查 VoIP 推播確實用在來電；中國區 App Store 不允許 CallKit（台灣沒問題）。
+
 ## 三邊同時開發時避免衝突
 
 - **iOS（Mac mini）**：只改 `mobile/ios/`，必要時改 `mobile/capacitor.config.ts`、`mobile/package.json`。

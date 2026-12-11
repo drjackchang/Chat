@@ -2,6 +2,9 @@ package com.drjackchang.lian;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -26,6 +29,15 @@ import java.util.List;
  *   end()                 → 恢復一般音訊、關距離感測器（重複呼叫不會出錯）
  *   事件 routeChange      → { route }，插拔耳機、藍牙連線或斷線時通知網頁
  * route 只會是 'earpiece' | 'speaker' | 'bluetooth' | 'headphones'。
+ *
+ * 原生來電畫面（docs/NATIVE-CALLS.md「來電畫面」）：
+ *   capabilities()        → { incomingCallUi: true }（舊版 App 沒有這個方法）
+ *   setSession({ origin, token }) → 記住登入，讓鎖定畫面的「拒接」不用打開 App；token 空字串＝登出
+ *   getPendingAction()    → { action: 'answer', callId, chatId } 或 {}（冷啟動時從來電畫面按接聽）
+ *   clearIncoming({ callId? }) → 停止原生來電響鈴
+ *   callSetup()           → { fullScreen }：Android 14 以上要允許「全螢幕通知」才能在鎖定畫面跳出來電
+ *   openCallSetup()       → 開系統設定讓使用者允許
+ *   事件 callAction       → { action: 'answer', callId, chatId }（App 已在背景時按接聽）
  */
 @CapacitorPlugin(
     name = "LianCall",
@@ -46,9 +58,84 @@ public class LianCallPlugin extends Plugin {
     private AudioDeviceCallback deviceCallback;
     private AudioManager.OnCommunicationDeviceChangedListener commListener;
 
+    private JSObject pendingAction = null;
+
     @Override
     public void load() {
         am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        IncomingCall.ensureChannel(getContext());
+        if (getActivity() != null) takeCallIntent(getActivity().getIntent(), false);
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        takeCallIntent(intent, true);
+    }
+
+    /** 來電畫面按「接聽」開進來的 Intent：記下來給網頁（只處理一次） */
+    private synchronized void takeCallIntent(Intent i, boolean emit) {
+        if (i == null || !IncomingCall.ACTION_ANSWER.equals(i.getStringExtra(IncomingCall.EXTRA_ACTION))) return;
+        JSObject a = new JSObject();
+        a.put("action", "answer");
+        a.put("callId", i.getStringExtra(IncomingCall.EXTRA_CALL_ID));
+        a.put("chatId", i.getStringExtra(IncomingCall.EXTRA_CHAT_ID));
+        i.removeExtra(IncomingCall.EXTRA_ACTION);
+        IncomingCall.cancel(getContext(), null);
+        pendingAction = a;
+        if (emit) notifyListeners("callAction", a);
+    }
+
+    // ───────────── 原生來電畫面 ─────────────
+
+    @PluginMethod
+    public void capabilities(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("incomingCallUi", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setSession(PluginCall call) {
+        IncomingCall.saveSession(getContext(), call.getString("origin", ""), call.getString("token", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public synchronized void getPendingAction(PluginCall call) {
+        JSObject ret = pendingAction != null ? pendingAction : new JSObject();
+        pendingAction = null;
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearIncoming(PluginCall call) {
+        IncomingCall.cancel(getContext(), call.getString("callId", null));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void callSetup(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("fullScreen", IncomingCall.canFullScreen(getContext()));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openCallSetup(PluginCall call) {
+        try {
+            Intent i;
+            if (Build.VERSION.SDK_INT >= 34) {
+                i = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getContext().getPackageName()));
+            } else {
+                i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("無法開啟設定：" + e.getMessage());
+        }
     }
 
     // ───────────── 介面 ─────────────
@@ -69,6 +156,7 @@ public class LianCallPlugin extends Plugin {
     }
 
     private synchronized void doStart(PluginCall call) {
+        IncomingCall.cancel(getContext(), null);
         try {
             video = Boolean.TRUE.equals(call.getBoolean("video", false));
             active = true;
@@ -324,6 +412,11 @@ public class LianCallPlugin extends Plugin {
             // 恢復失敗也不能影響通話結束
         }
         setVolumeStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+        // 從鎖定畫面接起的通話結束：主畫面不再顯示在鎖定畫面上
+        if (getActivity() instanceof MainActivity) {
+            MainActivity a = (MainActivity) getActivity();
+            a.runOnUiThread(() -> a.setOverLock(false));
+        }
     }
 
     /** 通話中按音量鍵調整通話音量 */

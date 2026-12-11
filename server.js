@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS fcm_tokens (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fcm_user ON fcm_tokens(user_id);
+-- iOS 來電（PushKit VoIP 推播 + CallKit 來電畫面）專用的 token，和一般 APNs token 不同
+CREATE TABLE IF NOT EXISTS voip_tokens (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  env TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_voip_user ON voip_tokens(user_id);
 CREATE TABLE IF NOT EXISTS push_subs (
   endpoint TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -192,6 +200,9 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
   if (!cols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at INTEGER');
   if (!cols.has('lang')) db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'zh'");
+  // Android App 有原生來電畫面（全螢幕、響鈴、接聽／拒接）的版本：來電改送 data 推播給它自己顯示
+  const fcmCols = new Set(db.prepare('PRAGMA table_info(fcm_tokens)').all().map((c) => c.name));
+  if (!fcmCols.has('call_ui')) db.exec('ALTER TABLE fcm_tokens ADD COLUMN call_ui INTEGER NOT NULL DEFAULT 0');
   // 圈子顏色隨介面改版更新
   const OLD = ['#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308', '#64748b'];
   const NEW = ['#c4661f', '#c23a2b', '#9e2a4a', '#6a4c8c', '#2b4c7e', '#2e6e80', '#2f6b4f', '#6b7a2e', '#b08a2e', '#5a5650'];
@@ -1065,6 +1076,7 @@ route('PATCH', '/api/admin/users/:id', ({ user, params, body }) => {
       q('DELETE FROM push_subs WHERE user_id = ?').run(target.id);
       q('DELETE FROM apns_tokens WHERE user_id = ?').run(target.id);
       q('DELETE FROM fcm_tokens WHERE user_id = ?').run(target.id);
+      q('DELETE FROM voip_tokens WHERE user_id = ?').run(target.id);
       kick(target.id, 4003, 'banned');
     }
   }
@@ -1146,6 +1158,23 @@ function sendApns(dev, payload) {
     return r;
   });
 }
+// Android 原生來電：只有 data、最高優先權（App 被關掉也會叫醒它自己顯示畫面）
+function sendFcmData(dev, data, ttlMs) {
+  return fcm.send(dev.token, { data, android: { priority: 'high', ttl: Math.round(ttlMs / 1000) + 's' } }).then((r) => {
+    if (r.gone) q('DELETE FROM fcm_tokens WHERE token = ?').run(dev.token);
+    if (!r.ok) throw new Error(r.reason || 'FCM 失敗');
+    return r;
+  });
+}
+// iOS 來電：PushKit VoIP 推播（App 收到後一定要回報 CallKit，規格見 docs/NATIVE-CALLS.md）
+function sendVoip(dev, data) {
+  return apns.send(dev.token, dev.env, data, null, { pushType: 'voip', topic: apns.bundleId + '.voip', ttl: 45 }).then((r) => {
+    if (r.ok && r.env !== dev.env) q('UPDATE voip_tokens SET env = ? WHERE token = ?').run(r.env, dev.token);
+    if (r.gone) q('DELETE FROM voip_tokens WHERE token = ?').run(dev.token);
+    if (!r.ok) throw new Error(r.reason || 'VoIP 推播失敗');
+    return r;
+  });
+}
 // 送到 Android App（FCM）；token 失效就刪掉
 function sendFcm(dev, payload) {
   return fcm.send(dev.token, fcm.toFcm(payload)).then((r) => {
@@ -1213,14 +1242,33 @@ route('POST', '/api/push/apns/unregister', ({ user, body }) => {
   q('DELETE FROM apns_tokens WHERE token = ? AND user_id = ?').run(String(body.token || '').toLowerCase(), user.id);
   return { ok: true };
 });
+// ── iOS App 的 PushKit（VoIP）token：來電用，規格見 docs/NATIVE-CALLS.md「來電畫面」
+route('POST', '/api/push/voip', ({ user, body }) => {
+  if (!apns.enabled) fail(400, '伺服器尚未設定 Apple 推播（APNs），請管理員參考 mobile/README.md');
+  const token = String(body.token || '').toLowerCase();
+  if (!/^[0-9a-f]{64,200}$/.test(token)) fail(400, '推播 token 格式錯誤');
+  q(`INSERT INTO voip_tokens (token, user_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id`).run(token, user.id, now());
+  return { ok: true };
+});
+route('POST', '/api/push/voip/unregister', ({ user, body }) => {
+  q('DELETE FROM voip_tokens WHERE token = ? AND user_id = ?').run(String(body.token || '').toLowerCase(), user.id);
+  return { ok: true };
+});
+// ── 鎖定畫面上的原生來電畫面按「拒接」（App 不用打開）
+route('POST', '/api/calls/:id/decline', ({ user, params }) => {
+  const c = calls.get(String(params.id || ''));
+  if (c && c.callee === user.id && !c.answeredAt) finishCall(c, 'rejected');
+  return { ok: true };
+});
 // ── Android App 的 FCM 註冊 token
 route('POST', '/api/push/fcm', ({ user, body }) => {
   if (!fcm.enabled) fail(400, '伺服器尚未設定 Android 推播（FCM），請管理員參考 mobile/README.md');
   const token = String(body.token || '');
   if (!/^[A-Za-z0-9_:\-]{20,4096}$/.test(token)) fail(400, '推播 token 格式錯誤');
-  q(`INSERT INTO fcm_tokens (token, user_id, preview, created_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, preview = excluded.preview`)
-    .run(token, user.id, body.preview === false ? 0 : 1, now());
+  q(`INSERT INTO fcm_tokens (token, user_id, preview, created_at, call_ui) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, preview = excluded.preview, call_ui = excluded.call_ui`)
+    .run(token, user.id, body.preview === false ? 0 : 1, now(), body.callUi === true ? 1 : 0);
   return { ok: true };
 });
 route('POST', '/api/push/fcm/unregister', ({ user, body }) => {
@@ -1544,6 +1592,7 @@ function finishCall(c, status) {
   const final = c.connectedAt ? 'ended' : c.answeredAt ? 'failed' : status;
   const ev = { type: 'call_end', callId: c.id, status: final };
   sendToUser(c.caller, ev); sendToUser(c.callee, ev);
+  if (!c.answeredAt) pushCallEnd(c);
   const duration = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
   // 方便從 NAS 的容器日誌判斷通話卡在哪一步：有沒有響鈴、有沒有接、有沒有連上
   console.log(`通話紀錄：${c.video ? '視訊' : '語音'} ${status} → ${final}｜接聽 ${c.answeredAt ? '是' : '否'}｜連上 ${c.connectedAt ? '是' : '否'}｜通話 ${duration} 秒｜轉送 SDP ${c.sig?.sdp || 0}、候選 ${c.sig?.ice || 0}${c.sig?.dropped.length ? '｜丟棄：' + c.sig.dropped.join('、') : ''}${c.stats ? '｜品質 ' + Object.entries(c.stats).map(([k, v]) => k + ' ' + v).join('；') : ''}`);
@@ -1566,8 +1615,25 @@ function pushCall(c) {
       icon: caller.avatar || '/icon-192.png', chatId: c.chatId, tag: 'call-' + c.id, call: true,
     };
     for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload).catch(() => {});
-    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) sendApns(dev, payload).catch(() => {});
-    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(c.callee)) sendFcm(dev, payload).catch(() => {});
+    // 原生來電畫面：Android（新版 App）收 data 推播自己顯示全螢幕來電；iOS 收 VoIP 推播交給 CallKit
+    const ring = { type: 'call', callId: c.id, chatId: String(c.chatId), name: payload.title, video: c.video ? '1' : '0', en: isEn(c.callee) ? '1' : '0' };
+    const voips = apns.enabled ? q('SELECT * FROM voip_tokens WHERE user_id = ?').all(c.callee) : [];
+    for (const dev of voips) sendVoip(dev, ring).catch(() => {});
+    // 有 CallKit 的 iPhone 不再另外送一般通知（避免同一通電話跳兩次）
+    if (apns.enabled && !voips.length) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) sendApns(dev, payload).catch(() => {});
+    if (fcm.enabled) {
+      for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(c.callee)) {
+        if (dev.call_ui) sendFcmData(dev, ring, RING_MS).catch(() => {}); else sendFcm(dev, payload).catch(() => {});
+      }
+    }
+  } catch (e) { console.error(e); }
+}
+// 來電結束（被接走、對方取消、未接、拒接）：叫原生來電畫面停止響鈴
+function pushCallEnd(c) {
+  try {
+    const data = { type: 'call_end', callId: c.id };
+    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ? AND call_ui = 1').all(c.callee)) sendFcmData(dev, data, 60000).catch(() => {});
+    if (apns.enabled) for (const dev of q('SELECT * FROM voip_tokens WHERE user_id = ?').all(c.callee)) sendVoip(dev, data).catch(() => {});
   } catch (e) { console.error(e); }
 }
 const inviteEvent = (c) => ({ type: 'call_invite', callId: c.id, chatId: c.chatId, from: c.caller, video: c.video });
@@ -1599,6 +1665,7 @@ Object.assign(wsHandlers, {
     sendToWs(c.callerWs, { type: 'call_accepted', callId: c.id });
     // 同一個帳號的其他裝置停止響鈴
     for (const other of online.get(uid) || []) if (other !== ws) sendToWs(other, { type: 'call_taken', callId: c.id });
+    pushCallEnd(c);
   },
   call_reject(uid, d) {
     const c = callOf(uid, d);
