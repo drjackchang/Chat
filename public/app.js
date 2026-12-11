@@ -876,8 +876,33 @@ function keepScrollOnResize(el) {
   ro.observe(el);
   return ro;
 }
+// 日期標籤會黏在訊息區頂端（像 LINE）：只在捲動時浮出來，停下約 1 秒就淡出，不會一直蓋住訊息。
+// 黏住的標籤加上 stuck；同時黏住好幾個（往上捲過好幾天）時只留最新那個。
+let dayRaf = 0, dayTimer = 0;
+function updateStuckDays() {
+  const el = R.msgList;
+  if (!el) return;
+  let last = null;
+  for (const d of el.querySelectorAll('.day')) {
+    const next = d.nextElementSibling;
+    const stuck = !!next && next.getBoundingClientRect().top < d.getBoundingClientRect().bottom - 2;
+    d.classList.toggle('stuck', stuck);
+    d.classList.remove('covered');
+    if (stuck) { last?.classList.add('covered'); last = d; }
+  }
+}
+function onDayScroll() {
+  const el = R.msgList;
+  el.classList.add('scrolling');
+  clearTimeout(dayTimer);
+  dayTimer = setTimeout(() => el.classList.remove('scrolling'), 1200);
+  cancelAnimationFrame(dayRaf);
+  dayRaf = requestAnimationFrame(updateStuckDays);
+}
+
 function onMsgScroll() {
   const el = R.msgList;
+  onDayScroll();
   if (el.scrollTop < 120 && S.hasMore.get(S.active) && !S.loading.has(S.active)) loadMessages(S.active, true);
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) R.newBtn.classList.add('hidden');
 }
@@ -908,6 +933,7 @@ function renderMessages({ keep = 'auto' } = {}) {
     R.newBtn?.classList.add('hidden');
   } else if (keep === 'prepend') el.scrollTop = el.scrollHeight - prevH + prevTop;
   else el.scrollTop = prevTop;
+  requestAnimationFrame(updateStuckDays);
 }
 
 function linkify(text) {

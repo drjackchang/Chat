@@ -214,3 +214,11 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 @media (pointer: coarse) {
   .msg-actions { display: none !important; }
 }
+
+/* 黏在頂端的日期標籤：不畫左右的線、改成有底色的膠囊；沒在捲動時淡出，不蓋住訊息 */
+.messages .day { transition: opacity .25s; }
+.messages .day.stuck { pointer-events: none; }
+.messages .day.stuck::before, .messages .day.stuck::after { visibility: hidden; }
+.messages .day.stuck span { border-radius: 999px; padding-left: 12px; padding-right: 12px; box-shadow: var(--shadow-sm, 0 2px 8px rgba(0,0,0,.12)); }
+.messages .day.covered { visibility: hidden; }
+.messages:not(.scrolling) .day.stuck { opacity: 0; }
