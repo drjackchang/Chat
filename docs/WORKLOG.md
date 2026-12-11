@@ -19,7 +19,7 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 | 5 | 上架必備功能：刪除帳號、檢舉／封鎖、管理後台、法律頁面 | ✅ 完成 | `a25bd4e` |
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
 | 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 完成，Mac mini 上建置 | `6a91311` |
-| 8 | 送審上架（先用 TestFlight） | 🟡 1.0（Build 4）已送 App 審查，等待審查中（2026-12-11） | `7af8f33` |
+| 8 | 送審上架（先用 TestFlight） | 🟡 1.0（Build 5，含來電畫面）已送 App 審查，等待審查中（2026-12-11） | `7af8f33` |
 | 9 | 介面改成「清爽現代風」 | ✅ 完成 | `8620562` |
 | 10 | 三種風格一鍵切換（清爽／霓光／紙本）、改名 Lian、霓光鏈 Icon | ✅ 完成 | 見 git log |
 | 11 | iOS 原生通話外掛 LianCall（聽筒／擴音、距離感測器） | ✅ 完成，真機測試通過 | `3b829fc` |
@@ -222,6 +222,14 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - 審查期間要換 Build，得先把這個版本從審查撤回。
   - 通過後是自動還是手動發佈，還沒確認。
 
+### 13. 來電像電話一樣響、iOS Build 5 改送審（2026-12-11，Mac mini）
+- **和 Android 合併**：Android 那邊的 `ac2da52`（Android 全螢幕來電、伺服器 VoIP 推播）已先部署；iOS 的 CallKit 接在它上面，兩邊流程都保留。
+- **iOS（`LianCallKit.swift`）**：PushKit VoIP 推播 → CallKit，鎖定時點亮螢幕、全螢幕響鈴；接聽後交給網頁版自動接通；響鈴時每 2 秒查狀態，對方取消或別的裝置接了就停。
+- **伺服器**：每通電話一把一次性 key；`/api/calls/:id/decline`、`/state`、`/answering`（登入 token 或 key 都可）；VoIP token 和同一支 iPhone 的 APNs token 配對；不送「結束」VoIP 推播給 iOS（Apple 規定每則都要顯示來電）。細節見 [`NATIVE-CALLS.md`](NATIVE-CALLS.md)。
+- **部署**：commit `9771d19`，NAS 備份在 `/volume1/docker/lian-backups/20261211-195149/`，容器已重建（需 sudo，使用者輸入密碼）。
+- **iOS Build 5**：撤回審查中的 Build 4，上傳 Build 5，審查備註補上來電功能的說明和測試方式，12-11 晚上 8 點送出審查。
+- **App Store Connect 其他**：中國大陸本來就沒上架（CallKit 不影響）。TestFlight 外部測試 Build 2 曾因沒附測試帳號被拒（2.1(a)），要開外部測試時記得在「Beta 版 App 審查資訊」填帳號。
+
 ---
 
 ## 三、技術架構
@@ -274,7 +282,7 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 2. TestFlight 每個 Build 90 天到期，到期前重新上傳（Build 號加一）。
 3. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 Lian）、CallKit 全螢幕來電。
 
-### 第 3 步：送審上架（🟡 1.0 Build 4 已送審，等待審查中，見第 12 節）
+### 第 3 步：送審上架（🟡 1.0 Build 5 已送審，等待審查中，見第 12、13 節）
 1. ✅ 已在 App Store Connect 建立 App，TestFlight 內部測試中。家人朋友要用時：加為團隊使用者，或改用外部測試（需簡易審查）。
 2. ✅ 截圖、說明、隱私標籤、隱私權政策網址都已填好（2026-12-11）。
 3. 提供審查用的測試帳號，並說明檢舉和封鎖的位置（規範 1.2）。
