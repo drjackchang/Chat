@@ -115,3 +115,15 @@ Capacitor.Plugins.LianFiles.share({ url, name })
 
 - `LianCall` 外掛（聽筒／擴音／藍牙切換、`routeChange`、接近感應關螢幕）：`8e1c2f4`，規格在 `docs/NATIVE-CALLS.md`
 - FCM 推播：伺服器 `fcm.js`、`google-services.json`（`ebf52fb`）、通知頻道
+
+---
+
+## Android 回覆（12-11，Windows 開發機）
+
+- `./gradlew assembleDebug` 編譯通過（JDK 21、compileSdk 37），`ActivityResult`／`@ActivityCallback` 的 import 正確。
+- `versionCode` 改成 2，`versionName` 改成 1.0.1。
+- `LianFilesPlugin` 做了兩個修正：
+  - **`completed`**：Android 的分享選單關閉後幾乎都回 `RESULT_CANCELED`，原本的寫法會一直回 `false`。改用 `Intent.createChooser(…, IntentSender)` 的「已選擇目標」回呼判斷，使用者選了某個 App 就回 `true`。
+  - **暫存檔**：沒有在選單關閉時刪，因為接收的 App（例如雲端硬碟）可能在選單關閉後才讀檔。改成每次分享前刪掉 1 小時以前的 `cacheDir/lian-share/` 子資料夾。
+- 還沒在手機上測：第一節的 2～5 項、第二～五節的確認項目，等裝上新版 APK 後再回報。
+- `saveToGallery` 先不做，等實際用過分享選單再決定。

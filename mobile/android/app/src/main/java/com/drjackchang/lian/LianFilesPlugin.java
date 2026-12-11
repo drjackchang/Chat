@@ -1,10 +1,15 @@
 package com.drjackchang.lian;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -24,9 +29,36 @@ import java.util.UUID;
  * 檔案分享外掛（與 iOS 版介面相同）：把聊天裡的照片、影片、檔案下載到 App 暫存區，
  * 再開系統分享選單（存到相簿／雲端硬碟、傳給其他 App）。
  *   share({ url, name }) → 分享選單關閉後 resolve { completed }
+ * completed：使用者有沒有在選單裡選了某個 App。Android 的分享選單關閉後幾乎都回 RESULT_CANCELED，
+ * 所以改用選單的「已選擇目標」回呼（EXTRA_CHOSEN_COMPONENT）來判斷。
+ * 暫存檔：接收的 App 可能在選單關閉後才讀檔（例如雲端硬碟上傳），所以不立刻刪，
+ * 而是每次分享前清掉 1 小時以前的暫存資料夾。
  */
 @CapacitorPlugin(name = "LianFiles")
 public class LianFilesPlugin extends Plugin {
+
+    private static final String CHOSEN = "com.drjackchang.lian.LIAN_FILES_CHOSEN";
+    private static final long KEEP_MS = 60 * 60 * 1000L;
+    private volatile boolean chosen = false;
+    private BroadcastReceiver chosenReceiver;
+
+    @Override
+    public void load() {
+        chosenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) { chosen = true; }
+        };
+        ContextCompat.registerReceiver(getContext(), chosenReceiver, new IntentFilter(CHOSEN), ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (chosenReceiver != null) {
+            try { getContext().unregisterReceiver(chosenReceiver); } catch (Exception ignored) { }
+            chosenReceiver = null;
+        }
+        super.handleOnDestroy();
+    }
 
     @PluginMethod
     public void share(PluginCall call) {
@@ -37,7 +69,9 @@ public class LianFilesPlugin extends Plugin {
         }
         String name = safeName(call.getString("name"), raw);
         new Thread(() -> {
-            File dir = new File(getContext().getCacheDir(), "lian-share/" + UUID.randomUUID());
+            File root = new File(getContext().getCacheDir(), "lian-share");
+            cleanOld(root);
+            File dir = new File(root, UUID.randomUUID().toString());
             File dest = new File(dir, name);
             HttpURLConnection conn = null;
             String mime = null;
@@ -68,14 +102,24 @@ public class LianFilesPlugin extends Plugin {
                 mime = mime.split(";")[0].trim();
             }
             final String type = mime;
+            if (getActivity() == null) { call.reject("App 不在前景"); return; }
             getActivity().runOnUiThread(() -> {
-                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", dest);
-                Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType(type);
-                send.putExtra(Intent.EXTRA_STREAM, uri);
-                send.setClipData(ClipData.newRawUri(name, uri));
-                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivityForResult(call, Intent.createChooser(send, null), "shareResult");
+                try {
+                    Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", dest);
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType(type);
+                    send.putExtra(Intent.EXTRA_STREAM, uri);
+                    send.setClipData(ClipData.newRawUri(name, uri));
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    // 使用者選了某個 App 時，系統會送這個廣播（只送給自己的 App）
+                    Intent picked = new Intent(CHOSEN).setPackage(getContext().getPackageName());
+                    PendingIntent pi = PendingIntent.getBroadcast(getContext(), 0, picked,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                    chosen = false;
+                    startActivityForResult(call, Intent.createChooser(send, null, pi.getIntentSender()), "shareResult");
+                } catch (Exception e) {
+                    call.reject("無法開啟分享選單");
+                }
             });
         }).start();
     }
@@ -84,8 +128,24 @@ public class LianFilesPlugin extends Plugin {
     private void shareResult(PluginCall call, ActivityResult result) {
         if (call == null) return;
         JSObject ret = new JSObject();
-        ret.put("completed", result.getResultCode() == android.app.Activity.RESULT_OK);
+        ret.put("completed", chosen || result.getResultCode() == android.app.Activity.RESULT_OK);
+        chosen = false;
         call.resolve(ret);
+    }
+
+    /** 刪掉 1 小時以前的暫存資料夾 */
+    private static void cleanOld(File root) {
+        File[] dirs = root.listFiles();
+        if (dirs == null) return;
+        long cutoff = System.currentTimeMillis() - KEEP_MS;
+        for (File d : dirs) if (d.lastModified() < cutoff) deleteTree(d);
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
     }
 
     /** 去掉路徑字元，避免檔名跳出暫存資料夾 */
