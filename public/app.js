@@ -697,6 +697,27 @@ async function openChat(id, jumpId) {
   if (S.showInfo) renderInfo();
   if (matchMedia('(pointer: fine)').matches) R.input?.focus();
 }
+// Android 返回鍵：關掉最上層的東西（選單、圖片、對話框、表情面板、搜尋、資訊欄），再來是離開聊天室、回到聊天列表。
+// 都沒有可以關的就回傳 false，App 退到背景。通話中不處理，避免誤觸。
+function handleBack() {
+  if (typeof S === 'undefined' || !S.me) return false;
+  if ($('.call-ov')) return true;
+  if (S.menu) { closeMenu(); return true; }
+  const lb = $('.lightbox'); if (lb) { lb.remove(); return true; }
+  const ovs = document.querySelectorAll('.overlay');
+  if (ovs.length) {
+    const ov = ovs[ovs.length - 1];
+    const x = ov.querySelector('.modal-head .icon-btn');
+    if (x) x.click(); else ov.remove();
+    return true;
+  }
+  const picker = R.composer && $('.picker', R.composer); if (picker) { picker.remove(); return true; }
+  if (R.searchBar && !R.searchBar.classList.contains('hidden')) { toggleSearch(); return true; }
+  if (S.showInfo) { toggleInfo(); return true; }
+  if (S.active) { closeChat(); return true; }
+  if (S.view !== 'chats') { setView('chats'); return true; }
+  return false;
+}
 function closeChat() {
   S.active = null; S.showInfo = false;
   R.shell.classList.remove('in-chat');
@@ -1038,7 +1059,14 @@ function buildComposer() {
   renderReplyBar(); updateSendBtn();
   return box;
 }
-function autoGrow() { R.input.style.height = 'auto'; R.input.style.height = Math.min(R.input.scrollHeight, 160) + 'px'; }
+// 高度跟著內容長；scrollHeight 會捨去小數（Android 常差不到 1px），多留 2px，沒超過上限就不顯示捲軸
+function autoGrow() {
+  const el = R.input;
+  el.style.height = 'auto';
+  const want = el.scrollHeight + 2;
+  el.style.height = Math.min(want, 160) + 'px';
+  el.style.overflowY = want > 160 ? 'auto' : 'hidden';
+}
 function updateSendBtn() {
   const empty = !R.input.value.trim();
   R.sendBtn.replaceChildren(icon(empty && !S.editing ? 'mic' : S.editing ? 'check' : 'send'));

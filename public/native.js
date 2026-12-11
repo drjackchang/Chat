@@ -45,6 +45,12 @@ if (NATIVE) {
     if (appReady()) { (S.chats.has(id) ? Promise.resolve() : loadChats()).then(() => openChat(id)); }
     else pendingNativeChat = id;
   });
+  // Android 返回鍵：先交給 app.js 的 handleBack 關掉最上層的畫面；沒東西可關就退到背景（不結束 App，保留登入與連線）。
+  // 有註冊這個監聽，Capacitor 就不會再用預設行為（直接關閉 App）。
+  if (ANDROID) nativePlugin('App')?.addListener('backButton', () => {
+    if (typeof handleBack === 'function' && handleBack()) return;
+    nativePlugin('App')?.minimizeApp?.();
+  });
   // App 回到前景：清掉通知中心裡這個 App 的通知，並重新同步聊天室
   nativePlugin('App')?.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) return;
