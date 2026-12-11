@@ -102,7 +102,7 @@ public class LianFilesPlugin extends Plugin {
                 mime = mime.split(";")[0].trim();
             }
             final String type = mime;
-            if (getActivity() == null) { call.reject("App 不在前景"); return; }
+            if (getActivity() == null) { call.reject("下載失敗"); return; }
             getActivity().runOnUiThread(() -> {
                 try {
                     Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", dest);
@@ -118,7 +118,7 @@ public class LianFilesPlugin extends Plugin {
                     chosen = false;
                     startActivityForResult(call, Intent.createChooser(send, null, pi.getIntentSender()), "shareResult");
                 } catch (Exception e) {
-                    call.reject("無法開啟分享選單");
+                    call.reject("下載失敗");
                 }
             });
         }).start();
