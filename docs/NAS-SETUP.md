@@ -183,6 +183,18 @@
 
 ## 之後要更新 Lian 時
 
+**用 Windows 一鍵部署（建議）**：有 clone 這個 repo 的 Windows 電腦，可以用 `scripts/deploy-nas.ps1` 取代下面的手動步驟。它會打包伺服器檔案、用 SSH 傳到 `/docker/lian`、重新建置並啟動專案，最後確認網站有回應。它不會動 `data/`、`.env` 和 `docker-compose.yml`。
+
+1. DSM 只要設定一次：
+   - **控制台 → 終端機和 SNMP**：勾選「啟動 SSH 功能」。
+   - **控制台 → 使用者與群組 → 進階**：勾選「啟動家目錄服務」。這是用來放 SSH 金鑰。
+2. 第一次在 PowerShell 執行 `.\scripts\deploy-nas.ps1 -Setup`。它會詢問 NAS 位址和 DSM 管理員帳號，存到 `scripts/nas.local.json`（這個檔案不會進 git），並把 SSH 金鑰放到 NAS。這一步要輸入一次 DSM 密碼。
+3. 之後每次更新執行 `.\scripts\deploy-nas.ps1`。建置 Docker 需要管理員權限，所以 NAS 會再詢問一次 DSM 密碼。
+
+如果 PowerShell 顯示「無法載入，因為這個系統上已停用指令碼執行」，改用 `powershell -ExecutionPolicy Bypass -File .\scripts\deploy-nas.ps1`。
+
+**手動更新**：
+
 1. 下載新版的 ZIP，把程式檔案覆蓋上傳到 `/docker/lian`。**不要動 `data/` 資料夾和 `.env`。**
 2. 到 **Container Manager → 專案 → lian**，先停止，再重新建置，然後啟動。
 3. 資料庫的結構升級會在啟動時自動完成。保險起見，更新前先手動跑一次 Hyper Backup。
