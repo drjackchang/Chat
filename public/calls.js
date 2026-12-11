@@ -4,6 +4,12 @@
    流程：撥打方 call_invite → 對方 call_accept → 撥打方建立 offer → 對方 answer → 交換 ICE → 通話中 */
 
 const CALL = { cur: null, ice: null, tone: null };
+// 通話步驟紀錄：接了卻沒連上時送到伺服器日誌，判斷卡在哪一步（例如收到 offer 後沒有回 answer）
+function step(c, s) {
+  if (!c) return;
+  const log = (c.steps ||= []);
+  if (log.length < 40) log.push(`${((Date.now() - (c.t0 || Date.now())) / 1000).toFixed(1)}s ${s}`);
+}
 
 async function iceConfig() {
   if (CALL.ice && CALL.ice.exp > Date.now()) return CALL.ice.servers;
@@ -57,7 +63,7 @@ async function startCall(chatId, video) {
   if (!chat || chat.type !== 'direct') return;
   if (!wsReady()) return;
   const peer = otherMember(chat);
-  const c = CALL.cur = { ref: Math.random().toString(36).slice(2), id: null, chatId, peerId: peer.id, video, role: 'caller', state: 'calling', iceBuf: [], camOn: video, micOn: true, facing: 'user' };
+  const c = CALL.cur = { ref: Math.random().toString(36).slice(2), id: null, chatId, peerId: peer.id, video, role: 'caller', state: 'calling', iceBuf: [], camOn: video, micOn: true, facing: 'user', t0: Date.now() };
   callUI();
   try { c.local = await getMedia(video); } catch (e) { endCallLocal(); return toast(mediaError(e, video), 6000); }
   if (CALL.cur !== c) { c.local.getTracks().forEach((t) => t.stop()); return; }
@@ -72,14 +78,18 @@ async function acceptCall() {
   if (!c || c.role !== 'callee' || c.state !== 'incoming') return;
   stopTone();
   c.state = 'connecting'; renderCallUI();
+  step(c, '按接聽');
   try { c.local = await getMedia(c.video); } catch (e) {
+    step(c, '麥克風失敗 ' + (e?.name || e));
     toast(mediaError(e, c.video), 6000);
     wsSend({ type: 'call_reject', callId: c.id }); return endCallLocal();
   }
   if (CALL.cur !== c) { c.local.getTracks().forEach((t) => t.stop()); return; }
   showLocal();
-  await createPeer(c);
+  step(c, '麥克風OK');
+  try { await createPeer(c); } catch (e) { step(c, '建立連線失敗 ' + (e?.message || e)); return callFailed(c, 'peer-error'); }
   wsSend({ type: 'call_accept', callId: c.id });
+  step(c, '送出接聽');
 }
 function declineCall() {
   const c = CALL.cur;
@@ -90,13 +100,16 @@ function declineCall() {
 function hangUp() {
   const c = CALL.cur;
   if (!c) return;
+  step(c, '按掛斷');
   if (c.id) wsSend({ type: 'call_hangup', callId: c.id });
   endCallLocal();
 }
 
 async function createPeer(c) {
   nativeCallStart(c);   // 原生 App：一接通就切成通話音訊（語音預設聽筒）
-  const pc = c.pc = new RTCPeerConnection({ iceServers: await iceConfig() });
+  const servers = await iceConfig();
+  const pc = c.pc = new RTCPeerConnection({ iceServers: servers });
+  step(c, `建立連線（${CALL.turn ? '有' : '無'}轉接設定，${servers.length} 組伺服器）`);
   c.local.getTracks().forEach((t) => pc.addTrack(t, c.local));
   c.remote = new MediaStream();
   pc.ontrack = (e) => { c.remote.addTrack(e.track); attachRemote(); };
@@ -110,6 +123,7 @@ async function createPeer(c) {
   clearTimeout(c.connectTimer);
   c.connectTimer = setTimeout(() => { if (CALL.cur === c && c.state !== 'active') callFailed(c, 'timeout'); }, 30000);
   pc.oniceconnectionstatechange = () => {
+    step(c, 'ice ' + pc.iceConnectionState);
     if (CALL.cur !== c) return;
     if (pc.iceConnectionState === 'failed' && !c.startedAt) callFailed(c, 'ice-failed');
     if ((pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') && pc.connectionState === undefined && c.state !== 'active') {
@@ -119,6 +133,7 @@ async function createPeer(c) {
   pc.onconnectionstatechange = () => {
     if (CALL.cur !== c) return;
     const st = pc.connectionState;
+    step(c, '連線 ' + st);
     if (st === 'connected') {
       clearTimeout(c.connectTimer);
       if (c.state !== 'active') onCallActive(c);
@@ -146,6 +161,7 @@ function callFailed(c, why) {
   const pc = c.pc;
   const diag = `${why}｜${c.role === 'caller' ? '撥出方' : '接聽方'}｜本機候選 ${fmt(c.diag?.local || {})}｜對方候選 ${fmt(c.diag?.remote || {})}｜SDP ${c.diag?.sdp || 0}｜ice ${pc?.iceConnectionState}/${pc?.iceGatheringState}｜轉接 ${CALL.turn ? '有' : '無'}`;
   toast(c.startedAt ? '通話中斷了' : '連不上對方，可能是網路限制。管理員設定通話轉接（TURN）後就能改善', 6000);
+  step(c, '失敗 ' + why);
   wsSend({ type: 'call_failed', callId: c.id, diag });
   endCallLocal();
 }
@@ -155,6 +171,15 @@ async function flushIce(c) {
 
 // ── 伺服器傳來的通話事件
 async function onCallEvent(ev) {
+  try { await handleCallEvent(ev); } catch (e) {
+    // 以前這裡出錯會被默默吞掉，畫面一直停在「連線中…」；現在記下來並結束這通電話
+    const c = CALL.cur;
+    if (!c || (ev.callId && c.id !== ev.callId)) return;
+    step(c, `${ev.type} 出錯：${e?.name || ''} ${e?.message || e}`);
+    if (c.state !== 'active') callFailed(c, 'signal-error');
+  }
+}
+async function handleCallEvent(ev) {
   const c = CALL.cur;
   switch (ev.type) {
     case 'call_created':
@@ -167,7 +192,7 @@ async function onCallEvent(ev) {
       if (c) return; // 已在通話中，伺服器會判斷忙線
       const chat = await ensureChat(ev.chatId);
       if (!chat || CALL.cur) return;
-      CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user' };
+      CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user', t0: Date.now() };
       callUI(); startTone('ring');
       if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted' && !pushActive()) {
         try { new Notification(userOf(ev.from).displayName, { body: t(ev.video ? '視訊來電' : '語音來電'), tag: 'call-' + ev.callId }); } catch { /* ignore */ }
@@ -178,10 +203,12 @@ async function onCallEvent(ev) {
       if (!c || c.id !== ev.callId || c.role !== 'caller') return;
       stopTone();
       c.state = 'connecting'; renderCallUI();
+      step(c, '對方已接聽');
       const pc = await createPeer(c);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       wsSend({ type: 'call_signal', callId: c.id, data: { sdp: pc.localDescription.toJSON() } });
+      step(c, '送出 offer');
       break;
     }
     case 'call_signal': {
@@ -190,11 +217,13 @@ async function onCallEvent(ev) {
       if (sdp) c.diag.sdp++;
       if (candidate) { const typ = candType(candidate.candidate); c.diag.remote[typ] = (c.diag.remote[typ] || 0) + 1; }
       if (sdp) {
+        step(c, '收到 ' + sdp.type);
         await c.pc.setRemoteDescription(sdp);
         if (sdp.type === 'offer') {
           const ans = await c.pc.createAnswer();
           await c.pc.setLocalDescription(ans);
           wsSend({ type: 'call_signal', callId: c.id, data: { sdp: c.pc.localDescription.toJSON() } });
+          step(c, '送出 answer');
         }
         await flushIce(c);
       } else if (candidate) {
@@ -207,13 +236,14 @@ async function onCallEvent(ev) {
       if (c && c.id === ev.callId) { toast('已在其他裝置接聽'); endCallLocal(); }
       break;
     case 'call_peer_away':
-      if (c && c.id === ev.callId) { c.weak = true; renderCallUI(); }
+      if (c && c.id === ev.callId) { step(c, '對方斷線'); c.weak = true; renderCallUI(); }
       break;
     case 'call_peer_back':
       if (c && c.id === ev.callId) { c.weak = false; renderCallUI(); }
       break;
     case 'call_end':
       if (c && c.id === ev.callId) {
+        step(c, '伺服器結束 ' + ev.status);
         const msg = { rejected: c.role === 'caller' ? '對方已拒接' : '', busy: '對方忙線中', missed: c.role === 'caller' ? '對方沒有接聽' : '', failed: '通話失敗' }[ev.status];
         if (msg) toast(msg);
         endCallLocal();
@@ -231,6 +261,8 @@ function endCallLocal() {
   const c = CALL.cur;
   if (!c) return;
   CALL.cur = null;
+  // 接了卻沒連上：把步驟送到伺服器日誌
+  if (c.id && c.state === 'connecting' && !c.startedAt) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: c.steps || [] });
   clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
   nativeCallEnd(c);
   stopTone();
@@ -330,9 +362,10 @@ function nativeCallStart(c) {
   c.nativeStarted = true;
   if (!CALL.routeListener) {
     CALL.routeListener = true;
-    N.addListener?.('routeChange', ({ route }) => { if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
+    N.addListener?.('routeChange', ({ route }) => { step(CALL.cur, '音訊改走 ' + route); if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
   }
-  N.start({ video: !!c.video }).then((r) => { if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch(() => {});
+  step(c, '原生音訊開始');
+  N.start({ video: !!c.video }).then((r) => { step(c, '音訊走 ' + (r?.route || '?')); if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch((e) => step(c, '原生音訊失敗 ' + (e?.message || e)));
 }
 function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(() => {}); }
 

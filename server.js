@@ -1514,6 +1514,7 @@ route('GET', '/api/ice', async () => ({ iceServers: await iceServers(), turn: !!
 const calls = new Map();      // callId → 通話狀態
 const userCall = new Map();   // userId → 正在進行／響鈴中的 callId
 const RING_MS = 45000;        // 響鈴多久沒接就算未接
+const diagAt = new Map();     // userId → 上次送通話步驟的時間（避免洗日誌）
 const REJOIN_MS = 20000;      // 通話中網路斷線，等多久重新連上
 const CALL_STATUS = { ended: 1, missed: 1, rejected: 1, cancelled: 1, busy: 1, failed: 1 };
 
@@ -1612,6 +1613,15 @@ Object.assign(wsHandlers, {
     const c = callOf(uid, d);
     if (d.diag) console.log('通話失敗診斷：' + String(d.diag).replace(/[\r\n]/g, ' ').slice(0, 300));
     if (c) finishCall(c, 'failed');
+  },
+  // 接了卻沒連上：前端送來每一步的紀錄（收到 offer、送出 answer、錯誤訊息…），寫進日誌方便查原因
+  call_diag(uid, d) {
+    const now = Date.now();
+    if (now - (diagAt.get(uid) || 0) < 3000) return;
+    diagAt.set(uid, now);
+    const steps = Array.isArray(d.steps) ? d.steps.slice(0, 40).map((x) => String(x).replace(/[\r\n]/g, ' ').slice(0, 120)) : [];
+    const role = d.role === 'caller' ? '撥出方' : '接聽方';
+    console.log(`通話步驟（${role}，使用者 ${uid}，通話 ${String(d.callId || '').slice(0, 24)}）：${steps.join(' → ') || '無'}`);
   },
   // 通話品質（前端每 15 秒回報一次），只留最新一筆，寫進通話紀錄的日誌
   call_stats(uid, d) {
