@@ -2,7 +2,7 @@
 
 > 2026-12-10 起改名為 **Lian 連**（原名 LinkUp）。功能整理、設計原則與後續規劃見 [`FEATURES.md`](FEATURES.md)。
 
-> 最後更新：2026-12-10 · 程式碼：`drjackchang/chat` 的 `main` 分支
+> 最後更新：2026-12-11 · 程式碼：`drjackchang/chat` 的 `main` 分支
 
 Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存在你自己的伺服器上，例如 Synology NAS 或 VPS，不經過第三方。
 
@@ -19,10 +19,11 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 | 5 | 上架必備功能：刪除帳號、檢舉／封鎖、管理後台、法律頁面 | ✅ 完成 | `a25bd4e` |
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
 | 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 完成，Mac mini 上建置 | `6a91311` |
-| 8 | 送審上架（先用 TestFlight） | 🟡 TestFlight 內部測試中（Build 2），尚未送審 App Store | `3b829fc` |
+| 8 | 送審上架（先用 TestFlight） | 🟡 1.0（Build 4）已送 App 審查，等待審查中（2026-12-11） | `7af8f33` |
 | 9 | 介面改成「清爽現代風」 | ✅ 完成 | `8620562` |
 | 10 | 三種風格一鍵切換（清爽／霓光／紙本）、改名 Lian、霓光鏈 Icon | ✅ 完成 | 見 git log |
 | 11 | iOS 原生通話外掛 LianCall（聽筒／擴音、距離感測器） | ✅ 完成，真機測試通過 | `3b829fc` |
+| 12 | 原生下載／分享 LianFiles、iOS 長按與輸入放大修正、送審 App Store | ✅ iOS 完成並送審；Android 版待編譯測試 | `7af8f33` |
 
 ---
 
@@ -185,6 +186,42 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - Info.plist 的麥克風／相機說明加上通話用途。
   - 真機測試（TestFlight Build 2）：語音通話從聽筒出聲、切換擴音、靠近臉熄螢幕，都正常。
 
+### 12. 原生下載／分享、送審 App Store（2026-12-11，Mac mini）
+- **Build 3**（`66374f4`）：鍵盤和側邊狀態列不再蓋住網頁內容。
+- **其他修正**：
+  - 移除 AI 做貼圖（`aa256ee`）。
+  - Android 上大表情不再壓到下一則訊息（`67bd372`）。
+  - iOS 接通後自己的畫面不再空白，後鏡頭不鏡像（`c0302f1`）。
+- **原生下載／分享 `LianFiles`**（`7af8f33`）：
+  - **問題**：原本在 App 裡點照片或檔案下載，會跳到網頁去下載。現在直接叫出系統分享選單，可以「儲存影像」「儲存到檔案」或傳給別的 App。
+  - **iOS**：`LianFilesPlugin.swift`，`share({ url, name })`。
+    - 只接受 http／https。用 URLSession 下載到 `tmp/lian-share/<UUID>/`，再開 `UIActivityViewController`（iPad 用 popover）。
+    - 選單關閉後刪掉暫存檔，回傳 `{ completed, activity }`。
+  - **Android**：`LianFilesPlugin.java`。
+    - 用 FileProvider 分享 `cacheDir/lian-share/`，`ACTION_SEND` 搭配讀取權限。
+    - ⚠️ 這台 Mac 沒有 Android SDK，**還沒編譯過**。
+  - **網頁端**：`public/native.js`（v25）攔截 `a[download]` 和 `/uploads/` 連結。
+    - 超過 0.4 秒顯示「下載中…」。一次只處理一個下載。
+    - 沒有外掛時（舊版 App）退回用瀏覽器開。
+  - **模擬器測試**：PDF 叫出分享選單；照片「儲存影像」後確實存進「照片」App。
+- **iOS 長按與輸入框修正**（`public/shared.css` v26）：
+  - 觸控裝置的訊息和選單加上 `user-select: none`、`-webkit-touch-callout: none`。長按不再跳出系統的「拷貝／查詢」選單蓋住我們的選單。
+  - iOS 的輸入框字級強制 16px，點輸入框時畫面不再自動放大。
+- **收回與編輯**：確認兩個功能原本就有，模擬器實測都正常。
+  - 自己的文字訊息可編輯，顯示「（已編輯）」。
+  - 自己的訊息可收回，對方看到「訊息已收回」。
+- **NAS 部署**：
+  - 上傳前用 md5 比對 NAS 檔案和 git 一致，並備份到 `/volume1/docker/lian-backups/202612110939/`。
+  - 只換 `public/` 的 5 個檔案，`sw.js` 快取改成 `lian-v26`。`server.js` 沒改，不用重建容器。
+- **Android 同步文件**：[`ANDROID-SYNC-2026-12-11.md`](ANDROID-SYNC-2026-12-11.md)，交給 Android 版確認 LianFiles、長按 CSS（Android 可能跳出兩次選單）等項目。
+- **iOS Build 4**：`CURRENT_PROJECT_VERSION` 改為 4，archive 後直接上傳，TestFlight 顯示「準備提交」。
+- **送審 App Store**：
+  - 版本 1.0 改用 Build 4。
+  - 用 Chrome 上傳截圖：iPhone（動態島 6.3 吋，1206×2622）和 iPad 13 吋（2064×2752）各 4 張，分別是聊天列表、家人群組、旅行、人脈。檔案在 `appstore-screenshots/`。
+  - 12-11 下午送出審查，狀態「正在等待審查」。Apple 說最長約 48 小時，結果寄 email 通知。
+  - 審查期間要換 Build，得先把這個版本從審查撤回。
+  - 通過後是自動還是手動發佈，還沒確認。
+
 ---
 
 ## 三、技術架構
@@ -224,6 +261,8 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 ### 還沒驗證
 - 用真的手機接收推播（Android）；iPhone 的 Apple 推播與圖示未讀數（Badge 外掛原本是為 Capacitor 8 寫的）
 - 通話外掛：藍牙耳機、有線耳機、通話中被來電打斷後的路徑切換
+- Android 的 `LianFiles` 外掛：還沒編譯，也還沒在手機上測下載和分享
+- `LianFiles` 在 iPhone 真機（Build 4）上下載和分享
 - 在 Mac 和 iPhone 上看明體的實際效果（測試環境沒有中文明體字型）
 
 ---
@@ -235,11 +274,12 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 2. TestFlight 每個 Build 90 天到期，到期前重新上傳（Build 號加一）。
 3. 之後可以再加：Face ID 鎖定、系統分享選單（把照片分享進 Lian）、CallKit 全螢幕來電。
 
-### 第 3 步：送審上架
+### 第 3 步：送審上架（🟡 1.0 Build 4 已送審，等待審查中，見第 12 節）
 1. ✅ 已在 App Store Connect 建立 App，TestFlight 內部測試中。家人朋友要用時：加為團隊使用者，或改用外部測試（需簡易審查）。
-2. 準備截圖、說明、隱私標籤，隱私權政策網址填 `https://你的網域/privacy.html`。
+2. ✅ 截圖、說明、隱私標籤、隱私權政策網址都已填好（2026-12-11）。
 3. 提供審查用的測試帳號，並說明檢舉和封鎖的位置（規範 1.2）。
 4. 如果只想給家人朋友用，可以考慮 Apple 的「不公開發佈」。
+5. 等審查結果。被退件就依 Apple 的理由修正後重送；通過後確認發佈方式（自動或手動）。
 
 ### 上架前要先做
 - ✅ 已在 NAS 的 compose 檔填好 `CONTACT_EMAIL`、`OPERATOR_NAME`、`VAPID_SUBJECT`。
