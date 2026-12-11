@@ -90,7 +90,7 @@ const THEMES = [
 // 介面風格：三份獨立的樣式表，切換時直接換掉（theme-boot.js 在載入時先套用，避免閃一下）
 const STYLES = [
   { id: 'clean', name: '清爽', css: '/style.css?v=27', bg: ['#ffffff', '#16191e'] },
-  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=27', bg: ['#f6f4fb', '#07080d'] },
+  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=28', bg: ['#f6f4fb', '#07080d'] },
   { id: 'paper', name: '紙本', css: '/theme-paper.css?v=27', bg: ['#f4efe4', '#171614'] },
 ];
 const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
