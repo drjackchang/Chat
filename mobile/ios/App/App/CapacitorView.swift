@@ -14,5 +14,6 @@ class LianBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(LianCallPlugin())
+        bridge?.registerPluginInstance(LianFilesPlugin())
     }
 }

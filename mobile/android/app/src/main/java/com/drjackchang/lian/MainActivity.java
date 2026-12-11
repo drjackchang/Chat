@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // 自訂外掛要在 super.onCreate 之前註冊（docs/NATIVE-CALLS.md）
         registerPlugin(LianCallPlugin.class);
+        registerPlugin(LianFilesPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

@@ -51,12 +51,24 @@ if (NATIVE) {
     P?.removeAllDeliveredNotifications?.().catch?.(() => {});
     if (appReady()) { loadChats().then(() => { renderChatList(); updateBadges(); }).catch(() => {}); if (S.ws?.readyState !== WebSocket.OPEN) connectWS(); }
   });
-  // 下載：WebView 不支援 <a download>，改用系統瀏覽器預覽（可分享、存到檔案）
+  // 下載：WebView 不支援 <a download>。新版 App 直接下載並開系統分享選單（儲存影像、存到檔案、傳給其他 App），
+  // 舊版 App 沒有 LianFiles 外掛時，退回用系統瀏覽器預覽
+  let sharing = false;
   document.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[download], a[href^="/uploads/"]');
     if (!a) return;
     e.preventDefault();
     const url = new URL(a.getAttribute('href'), location.href).href;
+    const F = nativePlugin('LianFiles');
+    if (F) {
+      if (sharing) return;
+      sharing = true;
+      const name = a.getAttribute('download') || url.split('/').pop();
+      const slow = setTimeout(() => toast('下載中…'), 400);
+      F.share({ url, name }).catch((err) => toast(err?.message || '下載失敗'))
+        .finally(() => { clearTimeout(slow); sharing = false; });
+      return;
+    }
     const B = nativePlugin('Browser');
     if (B) B.open({ url, presentationStyle: 'popover' }).catch(() => {});
     else window.open(url, '_blank');

@@ -27,6 +27,7 @@ const EN = {
   '載入中…': 'Loading…', '已儲存': 'Saved', '已更新': 'Updated', '邀請': 'Invite', '變更': 'Change', '改名': 'Rename',
   '名稱': 'Name', '類型': 'Type', '顏色': 'Color', '說明': 'Details', '狀態': 'Status', '備註': 'Notes', '全部': 'All', '未讀': 'Unread',
   '我': 'Me', '你': 'You', '（你）': ' (you)', '使用者': 'User', '管理員': 'Admin', '系統': 'System', '其他': 'Other',
+  '下載中…': 'Downloading…', '下載失敗': 'Download failed', '網址無效': 'Invalid link', '無法暫存檔案': 'Couldn’t save the file', '無法顯示分享選單': 'Couldn’t open the share sheet',
   '複製': 'Copy', '已複製': 'Copied', '下載': 'Download', '貼圖': 'Sticker', '訊息': 'Messages', '群組': 'Groups',
   // 介面風格、配色
   '紫藍': 'Violet', '青綠': 'Teal', '海藍': 'Ocean', '草綠': 'Green', '橙': 'Orange', '莓紅': 'Berry', '石墨': 'Graphite',
