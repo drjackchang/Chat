@@ -813,6 +813,8 @@ function renderMain() {
   R.pinBar = h('div');
   R.searchBar = h('div', { class: 'search-bar hidden' });
   R.msgList = h('div', { class: 'messages', onscroll: onMsgScroll });
+  R.msgRO?.disconnect();
+  R.msgRO = keepScrollOnResize(R.msgList);
   R.typingInd = h('div', { class: 'typing-ind' });
   R.newBtn = h('button', { class: 'new-btn hidden', onclick: () => { R.msgList.scrollTop = R.msgList.scrollHeight; R.newBtn.classList.add('hidden'); } }, '↓ 新訊息');
   R.composer = composerBlocker(chat) || buildComposer(chat);
@@ -848,6 +850,31 @@ function renderChatHeader() {
   R.pinBar.replaceChildren(...(pm && !pm.deleted ? [h('div', { class: 'pin-bar', onclick: () => jumpTo(pm.id) },
     icon('pin'), h('div', { class: 't' }, h('b', {}, userOf(pm.senderId).displayName + (LANG === 'en' ? ': ' : '：')), raw(preview(pm))),
     iconBtn('x', (e) => { e.stopPropagation(); patchChat(chat.id, { pinnedMessageId: null }); }, '取消置頂'))] : []));
+}
+// 摺疊／展開、分割畫面、鍵盤開關時訊息區大小會變：原本在最底就維持在最底，
+// 否則讓畫面最上面那則訊息留在原來的位置，不會跳到別處。
+function keepScrollOnResize(el) {
+  let atBottom = true, anchor = null, anchorTop = 0, raf = 0, w = 0, h = 0;
+  const note = () => {
+    // 大小剛改變、還沒調整完時的捲動是版面變動造成的，不是使用者捲的，不記錄
+    if (el.clientWidth !== w || el.clientHeight !== h) return;
+    atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    anchor = null;
+    if (atBottom) return;
+    const top = el.getBoundingClientRect().top;
+    for (const m of el.children) {
+      const r = m.getBoundingClientRect();
+      if (r.bottom > top) { anchor = m; anchorTop = r.top - top; break; }
+    }
+  };
+  el.addEventListener('scroll', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(note); }, { passive: true });
+  const ro = new ResizeObserver(() => {
+    w = el.clientWidth; h = el.clientHeight;
+    if (atBottom) el.scrollTop = el.scrollHeight;
+    else if (anchor?.isConnected) el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - anchorTop;
+  });
+  ro.observe(el);
+  return ro;
 }
 function onMsgScroll() {
   const el = R.msgList;

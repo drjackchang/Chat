@@ -30,3 +30,36 @@
   vv.addEventListener('scroll', fit);
   fit();
 })();
+
+// 折疊機（iPhone Duo 外螢幕）等裝置：狀態列和相機可能在螢幕的左側或右側，
+// 只有一邊的安全區特別寬。量出兩邊的安全區，寬的那一邊放直立的分頁列（html.side-l / html.side-r）。
+// 兩邊一樣寬（一般 iPhone 橫拿）就不算，照原本版面左右各自避開。
+(() => {
+  const root = document.documentElement;
+  const probe = document.createElement('div');
+  probe.setAttribute('aria-hidden', 'true');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+    'padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)';
+  root.appendChild(probe);
+  let raf = 0;
+  const check = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const cs = getComputedStyle(probe);
+      const l = parseFloat(cs.paddingLeft) || 0, r = parseFloat(cs.paddingRight) || 0;
+      const side = r >= 40 && r - l >= 20 ? 'r' : l >= 40 && l - r >= 20 ? 'l' : '';
+      root.classList.toggle('side-r', side === 'r');
+      root.classList.toggle('side-l', side === 'l');
+      root.style.setProperty('--side-w', Math.round(Math.max(l, r)) + 'px');
+    });
+  };
+  addEventListener('resize', check);
+  addEventListener('orientationchange', check);
+  addEventListener('load', check);
+  addEventListener('pageshow', check);
+  window.visualViewport?.addEventListener('resize', check);
+  // App 剛開時 WebView 還沒拿到安全區（都是 0），稍後再量一次
+  check();
+  setTimeout(check, 300);
+  setTimeout(check, 1200);
+})();

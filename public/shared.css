@@ -171,3 +171,32 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 .person.req .req-btns { display: flex; gap: 6px; flex: none; }
 .cc-friend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
 .cc-friend small { width: 100%; text-align: center; color: var(--muted); }
+
+/* ───── 左右安全區分開處理（折疊機外螢幕、橫拿的手機） ───── */
+@media (max-width: 760px) {
+  .side, .shell.in-chat .main, .info {
+    padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  .rail { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); }
+
+  /* 只有一邊特別寬（iPhone Duo 外螢幕：狀態列、動態島在側邊）：
+     分頁列改成直立，放進那一欄。狀態列留在上方，分頁靠下，背景用主題色延伸到邊緣。 */
+  html.side-r .rail, html.side-l .rail {
+    top: 0; bottom: 0; height: auto; width: var(--side-w); border-radius: 0;
+    flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px;
+    padding: 0 0 max(14px, env(safe-area-inset-bottom)); border-top: 0; }
+  html.side-r .rail { left: auto; right: 0; border-left: 1px solid var(--border); }
+  html.side-l .rail { right: auto; left: 0; border-right: 1px solid var(--border); }
+  html.side-r .rail-btn, html.side-l .rail-btn { width: min(58px, calc(var(--side-w) - 10px)); height: 54px; }
+  html.side-r .rail-btn.active::before, html.side-l .rail-btn.active::before { display: none; }
+  /* 分頁列不在底部了，列表和按鈕不用再留它的高度 */
+  html.side-r .side, html.side-l .side { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+/* 雙欄（平板、展開的折疊機）：對話氣泡最寬約 72% */
+@media (min-width: 761px) {
+  .msg .body { max-width: min(72%, 560px); }
+}
+/* 觸控裝置沒有滑鼠移上去，訊息旁的快捷按鈕永遠看不到，卻會佔掉氣泡的寬度；改用長按選單 */
+@media (pointer: coarse) {
+  .msg-actions { display: none !important; }
+}
