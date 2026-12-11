@@ -6,6 +6,8 @@
     2. 用 SSH 傳到 NAS 的 /volume1/docker/lian（不會動 data/、.env、compose.yaml）
     3. 在 NAS 上執行 scripts/nas-rebuild.sh：重新建置映像檔並重啟 lian 專案（等同 Container Manager 的「建置 → 啟動」）
     4. 確認網站有回應
+  部署前會先檢查 Git：要部署的檔案沒有未提交的修改，而且和 GitHub 上的 main 完全一樣（沒落後、沒未推送），
+  否則拒絕部署，避免 iOS／Android 兩台電腦互相把對方的修改蓋回舊版。NAS 上的 DEPLOYED 檔記錄最後一次部署的提交。
 
   第一次使用：
     .\scripts\deploy-nas.ps1 -Setup
@@ -25,7 +27,8 @@
 param(
   [switch]$Setup,        # 放 SSH 金鑰到 NAS（第一次用）；沒有設定檔時會先詢問連線資料
   [switch]$Reconfigure,  # 重新輸入 NAS 位址、帳號等
-  [switch]$NoBuild   # 只上傳檔案、不重建（除錯用）
+  [switch]$NoBuild,  # 只上傳檔案、不重建（除錯用）
+  [switch]$Force     # 略過 Git 檢查（緊急時用，可能把 NAS 蓋回舊版）
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -72,9 +75,42 @@ $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 $target = "$($cfg.user)@$($cfg.host)"
 $sshOpts = @('-p', "$($cfg.port)", '-o', 'ConnectTimeout=10')
 
+$files = @('server.js', 'apns.js', 'fcm.js', 'package.json', 'package-lock.json', 'Dockerfile', '.dockerignore', 'public', 'scripts/nas-rebuild.sh')
+
+# ── Git 檢查：iOS（Mac）和 Android（Windows）兩邊都會部署，只允許部署「和 GitHub 最新版完全一樣」的程式，
+#    避免從沒 pull 的資料夾部署，把對方已上線的修改蓋回舊版
+function Test-GitReady {
+  $problems = @()
+  git -C $Root fetch -q origin
+  if ($LASTEXITCODE) { return @('無法連到 GitHub 取得最新版（git fetch 失敗）') }
+  $branch = (git -C $Root rev-parse --abbrev-ref HEAD).Trim()
+  if ($branch -ne 'main') { $problems += "目前在分支 $branch，請切回 main" }
+  $dirty = git -C $Root status --porcelain -- @files
+  if ($dirty) { $problems += "要部署的檔案有還沒提交的修改：`n" + (($dirty | ForEach-Object { "    $_" }) -join "`n") }
+  $counts = (git -C $Root rev-list --left-right --count 'HEAD...origin/main').Trim() -split '\s+'
+  $ahead = [int]$counts[0]; $behind = [int]$counts[1]
+  if ($behind -gt 0) { $problems += "GitHub 上有 $behind 個新提交還沒拉下來（可能是另一台電腦的修改），請先執行 git pull --rebase" }
+  if ($ahead -gt 0) { $problems += "本機有 $ahead 個提交還沒推上 GitHub，請先 git push（讓另一台電腦也拿得到）" }
+  return $problems
+}
+Write-Step '檢查 Git：要部署的必須是 GitHub 上的最新版'
+if ($Force) {
+  Write-Host '已用 -Force 略過檢查。如果另一台電腦部署過較新的版本，這次會把它蓋掉。' -ForegroundColor Yellow
+} else {
+  $problems = @(Test-GitReady)
+  if ($problems.Count) {
+    Write-Host '不能部署：' -ForegroundColor Red
+    $problems | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+    Write-Host '處理好再執行一次。確定要部署目前的檔案，可以加 -Force。' -ForegroundColor Yellow
+    exit 1
+  }
+}
+$commit = (git -C $Root rev-parse --short HEAD).Trim()
+$subject = (git -C $Root log -1 --format=%s).Trim()
+Write-Host "OK，部署 $commit  $subject"
+
 # ── 打包
 Write-Step '打包伺服器檔案'
-$files = @('server.js', 'apns.js', 'fcm.js', 'package.json', 'package-lock.json', 'Dockerfile', '.dockerignore', 'public', 'scripts/nas-rebuild.sh')
 foreach ($f in $files) { if (-not (Test-Path (Join-Path $Root $f))) { throw "找不到 $f" } }
 $tarFile = Join-Path $env:TEMP 'lian-deploy.tar.gz'
 Remove-Item $tarFile -ErrorAction SilentlyContinue
@@ -88,7 +124,8 @@ $remoteTar = '/tmp/lian-deploy.tar.gz'
 # -O：用傳統 scp 協定，DSM 沒開 SFTP 也能傳
 scp -O -P $cfg.port -o ConnectTimeout=10 $tarFile "${target}:$remoteTar"
 if ($LASTEXITCODE) { throw '上傳失敗' }
-ssh @sshOpts $target "set -e; cd '$($cfg.path)'; rm -rf public; tar -xzf $remoteTar; rm -f $remoteTar"
+$stamp = "$commit $(Get-Date -Format 'yyyy-MM-dd HH:mm') $env:COMPUTERNAME$(if ($Force) { ' (-Force)' })"
+ssh @sshOpts $target "set -e; cd '$($cfg.path)'; if [ -f DEPLOYED ]; then echo 上一次部署：; cat DEPLOYED; fi; rm -rf public; tar -xzf $remoteTar; rm -f $remoteTar; echo '$stamp' > DEPLOYED"
 if ($LASTEXITCODE) { throw '解開檔案失敗' }
 Remove-Item $tarFile -ErrorAction SilentlyContinue
 
