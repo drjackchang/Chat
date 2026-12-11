@@ -114,13 +114,32 @@ async function nativeEnablePush({ quiet = false } = {}) {
     const callUi = await nativeHasCallUi();
     await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false, ...(ANDROID ? { callUi } : {}) });
     if (callUi) { nativeSyncCallSession(); nativeCheckCallSetup(); }
+    if (!ANDROID) registerVoip(token);
     return true;
   } catch (e) {
     if (!quiet) toast('開啟推播失敗：' + e.message, 5000);
     return false;
   }
 }
+/** iOS 來電畫面（CallKit）：登記 VoIP 推播 token，跟同一台手機的一般推播 token 配對。舊版 App 沒有這個功能就略過 */
+async function registerVoip(apnsToken) {
+  const N = nativePlugin('LianCall');
+  if (!N?.voipToken) return;
+  try {
+    const { token } = await N.voipToken();
+    if (!token) return;
+    await api('POST', '/api/push/voip', { token, apns: apnsToken });
+    localStorage.setItem('linkup.voip', token);
+  } catch { /* 舊版 App 或伺服器：維持一般來電通知 */ }
+}
 async function nativeDisablePush(token = S.token) {
+  const v = localStorage.getItem('linkup.voip');
+  if (v && token && !ANDROID) {
+    fetch('/api/push/voip/unregister', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ token: v }),
+    }).catch(() => {});
+  }
   if (ANDROID) nativePlugin('LianCall')?.setSession?.({ origin: location.origin, token: '' }).catch?.(() => {});
   const t = localStorage.getItem(PUSH_SVC.store);
   if (!t || !token) return;

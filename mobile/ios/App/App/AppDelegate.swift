@@ -3,6 +3,8 @@ import Capacitor
 
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // 來電：每次啟動都要註冊 VoIP 推播，App 被關掉時才會被來電喚醒
+        LianCallKit.shared.start()
         return true
     }
 

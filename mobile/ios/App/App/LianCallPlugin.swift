@@ -9,6 +9,12 @@ import Capacitor
 /// - end()：恢復一般音訊模式（重複呼叫不會出錯）
 /// - 事件 routeChange { route }：插拔耳機、藍牙連線變化時通知網頁
 ///
+/// 系統來電畫面（實作在 LianCallKit.swift）：
+/// - voipToken()：{ token }，給伺服器送 VoIP 來電推播
+/// - pendingAnswer()：{ callId }，App 冷啟動前在系統畫面按了接聽的那通
+/// - callAccepted({ callId })／callEnded({ callId })：網頁接聽／結束時同步系統畫面
+/// - 事件 callIncoming、callAnswer、callEnd { callId }，callMute { callId, muted }
+///
 /// WKWebView 的 WebRTC 會自己調整 audio session，所以這裡監聽 routeChange，
 /// 在它改動之後重新套用使用者選的路徑。所有狀態都只在主執行緒上讀寫。
 @objc(LianCallPlugin)
@@ -18,7 +24,11 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRoute", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "voipToken", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pendingAnswer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "callAccepted", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "callEnded", returnType: CAPPluginReturnPromise)
     ]
 
     private enum Wanted { case earpiece, speaker }
@@ -30,6 +40,7 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
     private var observers: [NSObjectProtocol] = []
 
     override public func load() {
+        LianCallKit.shared.plugin = self
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             self?.handleRouteChange(note)
@@ -99,6 +110,38 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
                 try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                 try? session.setActive(false, options: [.notifyOthersOnDeactivation])
             }
+            call.resolve()
+        }
+    }
+
+    // MARK: - 系統來電畫面
+
+    @objc func voipToken(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            LianCallKit.shared.waitForToken { token in
+                if let token = token { call.resolve(["token": token]) } else { call.reject("無法取得來電推播 token") }
+            }
+        }
+    }
+
+    @objc func pendingAnswer(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["callId": LianCallKit.shared.pendingAnswer ?? ""])
+        }
+    }
+
+    @objc func callAccepted(_ call: CAPPluginCall) {
+        let id = call.getString("callId") ?? ""
+        DispatchQueue.main.async {
+            if !id.isEmpty { LianCallKit.shared.webAccepted(id) }
+            call.resolve()
+        }
+    }
+
+    @objc func callEnded(_ call: CAPPluginCall) {
+        let id = call.getString("callId") ?? ""
+        DispatchQueue.main.async {
+            if !id.isEmpty { LianCallKit.shared.webEnded(id) }
             call.resolve()
         }
     }

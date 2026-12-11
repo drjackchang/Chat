@@ -3,7 +3,8 @@
    伺服器只轉送訊號（call_*）；聲音和畫面由兩台裝置直接傳，直連不通時走 TURN 轉接。
    流程：撥打方 call_invite → 對方 call_accept → 撥打方建立 offer → 對方 answer → 交換 ICE → 通話中 */
 
-const CALL = { cur: null, ice: null, tone: null };
+// ck：iOS 系統來電畫面（CallKit）的狀態：已經在系統響鈴的 callId、在系統畫面按了接聽的 callId
+const CALL = { cur: null, ice: null, tone: null, ck: { incoming: new Set(), answer: '' } };
 // 通話步驟紀錄：接了卻沒連上時送到伺服器日誌，判斷卡在哪一步（例如收到 offer 後沒有回 answer）
 function step(c, s) {
   if (!c) return;
@@ -80,6 +81,8 @@ async function acceptCall() {
   nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
   c.state = 'connecting'; renderCallUI();
   step(c, '按接聽');
+  if (CALL.ck.answer === c.id) CALL.ck.answer = '';
+  if (!ANDROID) nativeCall()?.callAccepted?.({ callId: c.id }).catch?.(() => {}); // iOS：系統畫面同步成「通話中」
   try { c.local = await getMedia(c.video); } catch (e) {
     step(c, '麥克風失敗 ' + (e?.name || e));
     toast(mediaError(e, c.video), 6000);
@@ -196,8 +199,9 @@ async function handleCallEvent(ev) {
       CALL.cur = { id: ev.callId, chatId: ev.chatId, peerId: ev.from, video: !!ev.video, role: 'callee', state: 'incoming', iceBuf: [], camOn: !!ev.video, micOn: true, facing: 'user', t0: Date.now() };
       callUI();
       // 在原生來電畫面已經按了接聽：直接接起，不再響鈴
-      if (typeof takeNativeAutoAnswer === 'function' && takeNativeAutoAnswer(ev.callId)) { step(CALL.cur, '原生畫面接聽'); acceptCall(); break; }
-      startTone('ring');
+      if (CALL.ck.answer === ev.callId || (typeof takeNativeAutoAnswer === 'function' && takeNativeAutoAnswer(ev.callId))) { step(CALL.cur, '原生畫面接聽'); acceptCall(); break; }
+      // iOS 系統來電畫面已經在響，網頁就不要再響一次
+      if (!CALL.ck.incoming.has(ev.callId)) startTone('ring');
       if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted' && !pushActive()) {
         try { new Notification(userOf(ev.from).displayName, { body: t(ev.video ? '視訊來電' : '語音來電'), tag: 'call-' + ev.callId }); } catch { /* ignore */ }
       }
@@ -237,7 +241,11 @@ async function handleCallEvent(ev) {
       break;
     }
     case 'call_taken':
-      if (c && c.id === ev.callId) { toast('已在其他裝置接聽'); endCallLocal(); }
+      // 這支 iPhone 在系統來電畫面接聽時，伺服器也會送 call_taken，這時不能結束
+      if (c && c.id === ev.callId && CALL.ck.answer !== ev.callId && c.state === 'incoming') { toast('已在其他裝置接聽'); endCallLocal(); }
+      break;
+    case 'call_answering':
+      if (c && c.id === ev.callId && c.role === 'caller') { c.answering = true; renderCallUI(); }
       break;
     case 'call_peer_away':
       if (c && c.id === ev.callId) { step(c, '對方斷線'); c.weak = true; renderCallUI(); }
@@ -270,6 +278,11 @@ function endCallLocal() {
   clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
   nativeCallEnd(c);
   if (c.role === 'callee' && c.id) nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
+  if (c.id && !ANDROID) {
+    CALL.ck.incoming.delete(c.id);
+    if (CALL.ck.answer === c.id) CALL.ck.answer = '';
+    nativeCall()?.callEnded?.({ callId: c.id }).catch?.(() => {}); // iOS：收掉系統的來電／通話畫面
+  }
   stopTone();
   clearInterval(c.clock);
   try { c.pc?.close(); } catch { /* ignore */ }
@@ -374,6 +387,37 @@ function nativeCallStart(c) {
 }
 function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(() => {}); }
 
+// ── iOS 系統來電畫面（CallKit）：鎖定時也會點亮螢幕響鈴。規格見 docs/NATIVE-CALLS.md「來電畫面」
+// 在系統畫面按接聽／拒接／結束／靜音，原生程式會發事件過來；App 冷啟動時先問有沒有已經接聽的電話
+// （Android 走 native.js 的 callAction／getPendingAction）
+(() => {
+  const N = nativeCall();
+  if (!N?.addListener || ANDROID) return;
+  const cur = (id) => (CALL.cur && CALL.cur.id === id ? CALL.cur : null);
+  N.addListener('callIncoming', ({ callId }) => {
+    if (!callId) return;
+    CALL.ck.incoming.add(callId);
+    if (cur(callId)?.state === 'incoming') stopTone();
+  });
+  // 還沒收到邀請：App 回到前景、WebSocket 連上後伺服器會重送 call_invite，那時自動接聽
+  N.addListener('callAnswer', ({ callId }) => {
+    if (!callId) return;
+    CALL.ck.answer = callId;
+    if (cur(callId)?.state === 'incoming') acceptCall();
+  });
+  N.addListener('callEnd', ({ callId }) => {
+    const c = cur(callId);
+    if (!c) return;
+    // 響鈴中按拒接：原生已通知伺服器，這裡只收掉畫面
+    if (c.state === 'incoming') endCallLocal(); else hangUp();
+  });
+  N.addListener('callMute', ({ callId, muted }) => {
+    const c = cur(callId);
+    if (c?.local && c.micOn === !!muted) toggleMic();
+  });
+  N.pendingAnswer?.().then((r) => { if (r?.callId) CALL.ck.answer = r.callId; }).catch?.(() => {});
+})();
+
 // ── 擴音／聽筒：只有瀏覽器能選擇輸出裝置時才顯示（多數手機瀏覽器不行，聲音由系統決定）
 async function detectOutputs(c) {
   const el = c.video ? c.els?.remoteV : c.els?.remoteA;
@@ -426,7 +470,7 @@ function renderCallUI() {
   const c = CALL.cur; if (!c?.els) return;
   const kind = c.video ? '視訊' : '語音';
   c.els.status.textContent = t({
-    calling: `${kind}通話撥號中…`, incoming: `${kind}來電`, connecting: '連線中…',
+    calling: c.answering ? '對方已接聽，連線中…' : `${kind}通話撥號中…`, incoming: `${kind}來電`, connecting: '連線中…',
     active: (c.weak ? '網路不穩…' : '') + fmtDur(Math.round((Date.now() - (c.startedAt || Date.now())) / 1000)),
   }[c.state]);
   c.ui.classList.toggle('cam-off', !c.camOn);

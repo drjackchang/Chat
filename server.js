@@ -107,10 +107,12 @@ CREATE TABLE IF NOT EXISTS fcm_tokens (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fcm_user ON fcm_tokens(user_id);
--- iOS 來電（PushKit VoIP 推播 + CallKit 來電畫面）專用的 token，和一般 APNs token 不同
+-- iOS 來電（PushKit VoIP 推播 + CallKit 來電畫面）專用的 token，和一般 APNs token 不同。
+-- apns_token 是同一台 iPhone 的一般推播 token：這台改跳系統來電畫面，就不再送「點一下接聽」的通知
 CREATE TABLE IF NOT EXISTS voip_tokens (
   token TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  apns_token TEXT,
   env TEXT,
   created_at INTEGER NOT NULL
 );
@@ -203,6 +205,8 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
   // Android App 有原生來電畫面（全螢幕、響鈴、接聽／拒接）的版本：來電改送 data 推播給它自己顯示
   const fcmCols = new Set(db.prepare('PRAGMA table_info(fcm_tokens)').all().map((c) => c.name));
   if (!fcmCols.has('call_ui')) db.exec('ALTER TABLE fcm_tokens ADD COLUMN call_ui INTEGER NOT NULL DEFAULT 0');
+  const voipCols = new Set(db.prepare('PRAGMA table_info(voip_tokens)').all().map((c) => c.name));
+  if (!voipCols.has('apns_token')) db.exec('ALTER TABLE voip_tokens ADD COLUMN apns_token TEXT');
   // 圈子顏色隨介面改版更新
   const OLD = ['#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308', '#64748b'];
   const NEW = ['#c4661f', '#c23a2b', '#9e2a4a', '#6a4c8c', '#2b4c7e', '#2e6e80', '#2f6b4f', '#6b7a2e', '#b08a2e', '#5a5650'];
@@ -1246,21 +1250,50 @@ route('POST', '/api/push/apns/unregister', ({ user, body }) => {
 route('POST', '/api/push/voip', ({ user, body }) => {
   if (!apns.enabled) fail(400, '伺服器尚未設定 Apple 推播（APNs），請管理員參考 mobile/README.md');
   const token = String(body.token || '').toLowerCase();
-  if (!/^[0-9a-f]{64,200}$/.test(token)) fail(400, '推播 token 格式錯誤');
-  q(`INSERT INTO voip_tokens (token, user_id, created_at) VALUES (?, ?, ?)
-     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id`).run(token, user.id, now());
+  const pair = String(body.apns || '').toLowerCase();
+  if (!/^[0-9a-f]{64,200}$/.test(token) || (pair && !/^[0-9a-f]{64,200}$/.test(pair))) fail(400, '推播 token 格式錯誤');
+  q(`INSERT INTO voip_tokens (token, user_id, apns_token, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, apns_token = excluded.apns_token`).run(token, user.id, pair || null, now());
   return { ok: true };
 });
 route('POST', '/api/push/voip/unregister', ({ user, body }) => {
   q('DELETE FROM voip_tokens WHERE token = ? AND user_id = ?').run(String(body.token || '').toLowerCase(), user.id);
   return { ok: true };
 });
-// ── 鎖定畫面上的原生來電畫面按「拒接」（App 不用打開）
-route('POST', '/api/calls/:id/decline', ({ user, params }) => {
+// ── 原生來電畫面（App 不用打開）。驗證方式二選一：
+//   Android：登入 token（Authorization: Bearer）；iOS：推播裡這通電話的一次性 key（{ k } 或 ?k=）
+function nativeCall(req, params, key) {
   const c = calls.get(String(params.id || ''));
-  if (c && c.callee === user.id && !c.answeredAt) finishCall(c, 'rejected');
+  if (!c) return null;
+  const k = String(key || '');
+  if (k.length === 32 && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(c.key))) return c;
+  return authUser(req)?.id === c.callee ? c : null;
+}
+// 拒接（還沒接通時才有效）
+route('POST', '/api/calls/:id/decline', ({ req, params, body }) => {
+  const c = nativeCall(req, params, body.k);
+  if (c && !c.answeredAt) finishCall(c, 'rejected');
   return { ok: true };
-});
+}, { auth: false });
+// 狀態：ringing 響鈴中、answering 在原生畫面按了接聽、answered 已接通或在別的裝置接了、ended 已結束（或驗證不過）
+route('GET', '/api/calls/:id/state', ({ req, params, query }) => {
+  const c = nativeCall(req, params, query.get('k'));
+  if (!c) return { state: 'ended' };
+  return { state: c.answeredAt ? 'answered' : c.answering ? 'answering' : 'ringing' };
+}, { auth: false });
+// 在原生畫面按了接聽：停止響鈴計時、其他裝置停止響鈴，多給一點時間讓 App 開啟並連上
+route('POST', '/api/calls/:id/answering', ({ req, params, body }) => {
+  const c = nativeCall(req, params, body.k);
+  if (!c || c.answeredAt || c.answering) return { ok: !!c };
+  c.answering = true;
+  clearTimeout(c.ringTimer);
+  // 一直沒開啟 App 連上：記成未接，讓對方之後看得到、可以回撥
+  c.ringTimer = setTimeout(() => finishCall(c, 'missed'), ANSWERING_MS);
+  sendToWs(c.callerWs, { type: 'call_answering', callId: c.id });
+  // 目前開著的網頁（同一帳號的其他裝置）停止響鈴；這支手機的網頁連上後會重新收到邀請並自動接聽
+  for (const other of online.get(c.callee) || []) sendToWs(other, { type: 'call_taken', callId: c.id });
+  return { ok: true };
+}, { auth: false });
 // ── Android App 的 FCM 註冊 token
 route('POST', '/api/push/fcm', ({ user, body }) => {
   if (!fcm.enabled) fail(400, '伺服器尚未設定 Android 推播（FCM），請管理員參考 mobile/README.md');
@@ -1562,6 +1595,7 @@ route('GET', '/api/ice', async () => ({ iceServers: await iceServers(), turn: !!
 const calls = new Map();      // callId → 通話狀態
 const userCall = new Map();   // userId → 正在進行／響鈴中的 callId
 const RING_MS = 45000;        // 響鈴多久沒接就算未接
+const ANSWERING_MS = 60000;   // 在原生來電畫面按了接聽後，等 App 開啟並連上多久
 const diagAt = new Map();     // userId → 上次送通話步驟的時間（避免洗日誌）
 const REJOIN_MS = 20000;      // 通話中網路斷線，等多久重新連上
 const CALL_STATUS = { ended: 1, missed: 1, rejected: 1, cancelled: 1, busy: 1, failed: 1 };
@@ -1616,11 +1650,14 @@ function pushCall(c) {
     };
     for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload).catch(() => {});
     // 原生來電畫面：Android（新版 App）收 data 推播自己顯示全螢幕來電；iOS 收 VoIP 推播交給 CallKit
-    const ring = { type: 'call', callId: c.id, chatId: String(c.chatId), name: payload.title, video: c.video ? '1' : '0', en: isEn(c.callee) ? '1' : '0' };
+    // key：這通電話的一次性驗證碼（iOS 的來電畫面用它拒接、查詢狀態，不需要登入 token）；handle：系統通話紀錄用
+    const ring = { type: 'call', callId: c.id, chatId: String(c.chatId), name: payload.title, video: c.video ? '1' : '0', en: isEn(c.callee) ? '1' : '0', key: c.key, handle: caller.username || String(c.caller) };
     const voips = apns.enabled ? q('SELECT * FROM voip_tokens WHERE user_id = ?').all(c.callee) : [];
     for (const dev of voips) sendVoip(dev, ring).catch(() => {});
-    // 有 CallKit 的 iPhone 不再另外送一般通知（避免同一通電話跳兩次）
-    if (apns.enabled && !voips.length) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) sendApns(dev, payload).catch(() => {});
+    // 有 CallKit 的那台 iPhone 不再另外送一般通知（避免同一通電話跳兩次）；同帳號的其他舊版裝置照舊
+    const paired = new Set(voips.map((v) => v.apns_token).filter(Boolean));
+    const unpaired = voips.some((v) => !v.apns_token);
+    if (apns.enabled && !unpaired) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) if (!paired.has(dev.token)) sendApns(dev, payload).catch(() => {});
     if (fcm.enabled) {
       for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(c.callee)) {
         if (dev.call_ui) sendFcmData(dev, ring, RING_MS).catch(() => {}); else sendFcm(dev, payload).catch(() => {});
@@ -1633,7 +1670,7 @@ function pushCallEnd(c) {
   try {
     const data = { type: 'call_end', callId: c.id };
     if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ? AND call_ui = 1').all(c.callee)) sendFcmData(dev, data, 60000).catch(() => {});
-    if (apns.enabled) for (const dev of q('SELECT * FROM voip_tokens WHERE user_id = ?').all(c.callee)) sendVoip(dev, data).catch(() => {});
+    // iOS 不送：iOS 規定每則 VoIP 推播都要回報一通新來電，結束通知會讓畫面閃一下。iOS App 響鈴時自己每 2 秒查 /state
   } catch (e) { console.error(e); }
 }
 const inviteEvent = (c) => ({ type: 'call_invite', callId: c.id, chatId: c.chatId, from: c.caller, video: c.video });
@@ -1648,7 +1685,8 @@ Object.assign(wsHandlers, {
     if (!peer) return fail2('對方已刪除帳號，無法通話');
     if (hasBlocked(uid, peer) || hasBlocked(peer, uid)) return fail2('目前無法撥打給對方');
     if (userCall.has(uid)) return fail2('你已經在通話中');
-    const c = { id: crypto.randomBytes(9).toString('hex'), chatId, caller: uid, callee: peer, video: !!d.video, callerWs: ws, calleeWs: null, createdAt: Date.now() };
+    // key：給原生來電畫面用（App 還沒載入網頁時拒接、查狀態），只透過推播送給接聽方
+    const c = { id: crypto.randomBytes(9).toString('hex'), key: crypto.randomBytes(16).toString('hex'), chatId, caller: uid, callee: peer, video: !!d.video, callerWs: ws, calleeWs: null, createdAt: Date.now() };
     calls.set(c.id, c); userCall.set(uid, c.id);
     sendToWs(ws, { type: 'call_created', callId: c.id, ref: d.ref });
     if (userCall.has(peer)) return finishCall(c, 'busy');
