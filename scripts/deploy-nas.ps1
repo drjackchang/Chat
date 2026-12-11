@@ -3,12 +3,13 @@
   ------------------------------------------------------------
   做的事：
     1. 把伺服器需要的檔案（server.js、apns.js、fcm.js、package*.json、Dockerfile、.dockerignore、public/）打包
-    2. 用 SSH 傳到 NAS 的 /volume1/docker/lian（不會動 data/、.env、docker-compose.yml）
+    2. 用 SSH 傳到 NAS 的 /volume1/docker/lian（不會動 data/、.env、compose.yaml）
     3. 在 NAS 上執行 scripts/nas-rebuild.sh：重新建置映像檔並重啟 lian 專案（等同 Container Manager 的「建置 → 啟動」）
     4. 確認網站有回應
 
   第一次使用：
     .\scripts\deploy-nas.ps1 -Setup
+      （要改位址或帳號：-Reconfigure）
       問 NAS 位址和 DSM 帳號，存到 scripts\nas.local.json（不會進 git），
       並建立 SSH 金鑰、放到 NAS 上，之後連線就不用再輸入 SSH 密碼。
 
@@ -22,7 +23,8 @@
     - 使用的 DSM 帳號必須在 administrators 群組
 #>
 param(
-  [switch]$Setup,
+  [switch]$Setup,        # 放 SSH 金鑰到 NAS（第一次用）；沒有設定檔時會先詢問連線資料
+  [switch]$Reconfigure,  # 重新輸入 NAS 位址、帳號等
   [switch]$NoBuild   # 只上傳檔案、不重建（除錯用）
 )
 $ErrorActionPreference = 'Stop'
@@ -33,7 +35,8 @@ $Key = Join-Path $HOME '.ssh\id_ed25519'
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 
 # ── 設定
-if ($Setup -or -not (Test-Path $ConfigFile)) {
+$newConfig = $Reconfigure -or -not (Test-Path $ConfigFile)
+if ($newConfig) {
   Write-Step '設定 NAS 連線'
   $old = if (Test-Path $ConfigFile) { Get-Content $ConfigFile -Raw | ConvertFrom-Json } else { $null }
   $nasHost = Read-Host "NAS 的區網位址（例如 192.168.1.20）$(if ($old) { "[$($old.host)]" })"
@@ -47,7 +50,10 @@ if ($Setup -or -not (Test-Path $ConfigFile)) {
   [pscustomobject]@{ host = $nasHost; user = $nasUser; port = [int]$nasPort; path = $nasPath; url = 'https://chat.drjack.store' } |
     ConvertTo-Json | Out-File $ConfigFile -Encoding utf8
   Write-Host "已存到 $ConfigFile"
-
+}
+if ($Setup -or $newConfig) {
+  $c0 = Get-Content $ConfigFile -Raw | ConvertFrom-Json
+  $nasHost = $c0.host; $nasUser = $c0.user; $nasPort = $c0.port
   Write-Step '建立 SSH 金鑰並放到 NAS（這一步會要你輸入一次 DSM 密碼）'
   if (-not (Test-Path $Key)) {
     New-Item -ItemType Directory -Force (Split-Path $Key) | Out-Null
@@ -56,10 +62,11 @@ if ($Setup -or -not (Test-Path $ConfigFile)) {
   $pub = (Get-Content "$Key.pub" -Raw).Trim()
   # Synology 的家目錄權限太寬時 sshd 會拒絕金鑰，順便修正
   $remote = "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -qF '$pub' ~/.ssh/authorized_keys || echo '$pub' >> ~/.ssh/authorized_keys; chmod 755 ~; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys"
+  Write-Host "連線到 $nasUser@$nasHost（第一次會問是否信任這台主機，輸入 yes）"
   ssh -p $nasPort "$nasUser@$nasHost" $remote
   if ($LASTEXITCODE) { throw '無法把金鑰放到 NAS。確認 SSH 已開啟、帳號密碼正確、已啟動家目錄服務。' }
   Write-Host '完成。之後連線不用再輸入 SSH 密碼。' -ForegroundColor Green
-  if ($Setup) { return }
+  if ($Setup -or $Reconfigure) { return }
 }
 $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 $target = "$($cfg.user)@$($cfg.host)"
@@ -75,7 +82,7 @@ Remove-Item $tarFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE) { throw '打包失敗' }
 Write-Host ("{0:N0} KB" -f ((Get-Item $tarFile).Length / 1KB))
 
-# ── 上傳並解開（覆蓋程式檔；data/、.env、docker-compose.yml 不在包裡，不會被動到）
+# ── 上傳並解開（覆蓋程式檔；data/、.env、compose.yaml 不在包裡，不會被動到）
 Write-Step "上傳到 $($cfg.host):$($cfg.path)"
 $remoteTar = '/tmp/lian-deploy.tar.gz'
 # -O：用傳統 scp 協定，DSM 沒開 SFTP 也能傳

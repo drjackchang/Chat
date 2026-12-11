@@ -183,12 +183,12 @@
 
 ## 之後要更新 Lian 時
 
-**用 Windows 一鍵部署（建議）**：有 clone 這個 repo 的 Windows 電腦，可以用 `scripts/deploy-nas.ps1` 取代下面的手動步驟。它會打包伺服器檔案、用 SSH 傳到 `/docker/lian`、重新建置並啟動專案，最後確認網站有回應。它不會動 `data/`、`.env` 和 `docker-compose.yml`。
+**用 Windows 一鍵部署（建議）**：有 clone 這個 repo 的 Windows 電腦，可以用 `scripts/deploy-nas.ps1` 取代下面的手動步驟。它會打包伺服器檔案、用 SSH 傳到 `/docker/lian`、重新建置並啟動專案，最後確認網站有回應。它不會動 `data/`、`.env` 和專案的 compose 設定檔。
 
 1. DSM 只要設定一次：
    - **控制台 → 終端機和 SNMP**：勾選「啟動 SSH 功能」。
    - **控制台 → 使用者與群組 → 進階**：勾選「啟動家目錄服務」。這是用來放 SSH 金鑰。
-2. 第一次在 PowerShell 執行 `.\scripts\deploy-nas.ps1 -Setup`。它會詢問 NAS 位址和 DSM 管理員帳號，存到 `scripts/nas.local.json`（這個檔案不會進 git），並把 SSH 金鑰放到 NAS。這一步要輸入一次 DSM 密碼。
+2. 第一次在 PowerShell 執行 `.\scripts\deploy-nas.ps1 -Setup`。它會詢問 NAS 位址和 DSM 管理員帳號，存到 `scripts/nas.local.json`（這個檔案不會進 git），並把 SSH 金鑰放到 NAS。之後要改位址或帳號用 `-Reconfigure`。這一步要輸入一次 DSM 密碼。
 3. 之後每次更新執行 `.\scripts\deploy-nas.ps1`。建置 Docker 需要管理員權限，所以 NAS 會再詢問一次 DSM 密碼。
 
 如果 PowerShell 顯示「無法載入，因為這個系統上已停用指令碼執行」，改用 `powershell -ExecutionPolicy Bypass -File .\scripts\deploy-nas.ps1`。
