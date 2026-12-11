@@ -107,7 +107,7 @@ const S = {
   token: localStorage.getItem('linkup.token'),
   me: null, config: {},
   chats: new Map(), msgs: new Map(), hasMore: new Map(), loading: new Set(),
-  users: new Map(), friends: [], blocked: new Set(), adminOpen: 0,
+  users: new Map(), friends: [], friendReq: { incoming: [], outgoing: [] }, blocked: new Set(), adminOpen: 0,
   circles: [], contacts: new Map(), circle: null, chatFilter: 'all', peopleKind: 'all', peopleTerm: '',
   active: null, view: 'chats', showInfo: false,
   typing: new Map(), replyTo: null, editing: null,
@@ -293,9 +293,11 @@ async function loadChats() {
   updateBadges();
 }
 async function loadFriends() {
-  const { friends } = await api('GET', '/api/friends');
+  const [{ friends }, { incoming, outgoing }] = await Promise.all([api('GET', '/api/friends'), api('GET', '/api/friends/requests')]);
   S.friends = friends;
-  friends.forEach(cacheUser);
+  S.friendReq = { incoming, outgoing };
+  [...friends, ...incoming, ...outgoing].forEach(cacheUser);
+  updateBadges();
 }
 function logout(expired, message) {
   STK.list = null; STK.editing = false;
@@ -378,10 +380,11 @@ function renderAuth() {
 function renderShell() {
   R.railMe = h('button', { class: 'me', title: '個人設定', onclick: () => setView('settings') });
   R.chatsBadge = h('span', { class: 'badge hidden' });
+  R.peopleBadge = h('span', { class: 'badge hidden' });
   R.conn = h('div', { class: 'conn', title: '連線狀態' });
   R.railBtns = {
     chats: h('button', { class: 'rail-btn', title: '聊天', onclick: () => setView('chats') }, icon('chat'), R.chatsBadge, h('em', {}, '聊天')),
-    people: h('button', { class: 'rail-btn', title: '人脈', onclick: () => setView('people') }, icon('network'), h('em', {}, '人脈')),
+    people: h('button', { class: 'rail-btn', title: '人脈', onclick: () => setView('people') }, icon('network'), R.peopleBadge, h('em', {}, '人脈')),
     settings: h('button', { class: 'rail-btn', title: '設定', onclick: () => setView('settings') }, icon('settings'), h('em', {}, '設定')),
   };
   R.themeBtn = h('button', { class: 'rail-btn theme-btn', title: '切換深色/淺色', onclick: () => {
@@ -440,6 +443,10 @@ function updateBadges() {
   R.chatsBadge.classList.toggle('hidden', !n);
   document.title = (n ? `(${n}) ` : '') + (S.config.name || 'Lian');
   setAppBadge(n);
+  const req = S.friendReq.incoming.length;
+  R.peopleBadge.textContent = req > 99 ? '99+' : req;
+  R.peopleBadge.classList.toggle('hidden', !req);
+  R.peopleBadge.title = t(`${req} 個好友邀請`);
 }
 function setConn(ok) { S.connected = ok; R.conn?.classList.toggle('ok', ok); R.conn && (R.conn.title = t(ok ? '已連線' : '連線中斷，重新連線中…')); }
 
@@ -544,13 +551,29 @@ async function patchChat(id, body) {
   catch (e) { toast(e.message); }
 }
 
-// ── 好友
-async function addFriend(u) {
-  try {
-    await api('POST', '/api/friends', { userId: u.id });
-    await loadFriends(); toast(`已將 ${u.displayName} 加為好友`);
-  } catch (e) { toast(e.message); }
+// ── 好友：送出邀請，對方同意才成為好友（對方也邀請過你的話會直接成為好友）
+const isFriend = (uid) => S.friends.some((f) => f.id === uid);
+/** 'friends'｜'outgoing'（我邀請了對方）｜'incoming'（對方邀請我）｜null */
+function friendStatus(uid) {
+  if (isFriend(uid)) return 'friends';
+  if (S.friendReq.outgoing.some((u) => u.id === uid)) return 'outgoing';
+  if (S.friendReq.incoming.some((u) => u.id === uid)) return 'incoming';
+  return null;
 }
+const directChatWith = (uid) => [...S.chats.values()].find((c) => c.type === 'direct' && otherMember(c).id === uid);
+async function friendAction(fn, okText) {
+  try { await fn(); await loadFriends(); refreshPeopleViews(); if (okText) toast(okText); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+async function addFriend(u) {
+  let status;
+  const ok = await friendAction(async () => { ({ status } = await api('POST', '/api/friends', { userId: u.id })); });
+  if (ok) toast(status === 'friends' ? t(`你和 ${u.displayName} 已經是好友了`) : t(`已送出好友邀請給 ${u.displayName}，對方同意後就是好友`));
+  return ok;
+}
+const acceptFriend = (u) => friendAction(() => api('POST', `/api/friends/requests/${u.id}/accept`), t(`你和 ${u.displayName} 已經是好友了`));
+const declineFriend = (u) => friendAction(() => api('POST', `/api/friends/requests/${u.id}/decline`), t('已拒絕好友邀請'));
+const cancelFriendRequest = (u) => friendAction(() => api('DELETE', `/api/friends/requests/${u.id}`), t('已取消好友邀請'));
 function openNote() {
   const note = [...S.chats.values()].find((c) => c.type === 'note');
   if (note) openChat(note.id);
@@ -1471,6 +1494,11 @@ async function onEvent(ev) {
       break;
     }
     case 'error': toast(ev.message); break;
+    case 'friends': {
+      loadFriends().then(refreshPeopleViews).catch(() => {});
+      if (ev.request) { cacheUser(ev.request); toast(t(`${ev.request.displayName} 想加你為好友`)); ping(); }
+      break;
+    }
     case 'me': {
       S.me = { ...S.me, ...ev.user }; cacheUser(ev.user);
       if (S.view === 'settings') renderSide();

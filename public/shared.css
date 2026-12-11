@@ -167,3 +167,7 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 @supports (-webkit-touch-callout: none) {
   input, textarea, select { font-size: 16px !important; }
 }
+/* 好友邀請 */
+.person.req .req-btns { display: flex; gap: 6px; flex: none; }
+.cc-friend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.cc-friend small { width: 100%; text-align: center; color: var(--muted); }

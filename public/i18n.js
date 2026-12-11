@@ -264,6 +264,18 @@ const EN = {
   // 伺服器寫進聊天室的系統訊息
   '{0} 建立了群組「{1}」': '{0} created the group “{1}”', '{0} 將群組名稱改為「{1}」': '{0} renamed the group to “{1}”', '{0} 置頂了一則訊息': '{0} pinned a message',
   '{0} 邀請了 {1} 加入群組': '{0} added {1} to the group', '{0} 已退出群組': '{0} left the group', '{0} 已刪除帳號並離開群組': '{0} deleted their account and left the group',
+  // 好友邀請
+  '{0} 個好友邀請': '{0} friend requests', '你和 {0} 已經是好友了': 'You and {0} are now friends',
+  '已送出好友邀請給 {0}，對方同意後就是好友': 'Friend request sent to {0}. You’ll be friends once they accept.',
+  '已拒絕好友邀請': 'Friend request declined', '已取消好友邀請': 'Friend request canceled', '{0} 想加你為好友': '{0} wants to add you as a friend',
+  '好友邀請・{0}': 'Friend requests · {0}', '等待對方同意・{0}': 'Waiting for approval · {0}',
+  '拒絕': 'Decline', '接受': 'Accept', '取消邀請': 'Cancel request', '已送出好友邀請': 'Request sent', '接受好友邀請': 'Accept request',
+  '已送出邀請': 'Request sent', '點一下取消邀請': 'Tap to cancel the request', '對方想加你為好友': 'Wants to add you as a friend',
+  '等待對方同意好友邀請': 'Waiting for them to accept', '還不是好友，對方同意後才能聊天': 'Not friends yet. You can chat once they accept.',
+  '要先成為好友才能聊天': 'You need to be friends to start a chat', '只能把好友加進群組': 'Only friends can be added to a group',
+  '無法加這位使用者為好友': 'You can’t add this user as a friend', '今天送出的好友邀請太多了，請明天再試': 'You’ve sent too many friend requests today. Try again tomorrow.',
+  '這個好友邀請已經不存在': 'This friend request no longer exists',
+  '圈子裡還有不是好友的人：{0}。等對方同意好友邀請，或先把他們移出圈子': 'Some people in this circle aren’t your friends yet: {0}. Wait for them to accept, or remove them from the circle.',
 };
 
 const I18N = { exact: new Map(), patterns: [], cache: new Map() };

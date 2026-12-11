@@ -146,6 +146,7 @@ function drawPeopleList() {
     hits.forEach(([id, m]) => out.push(personRow(id, m.why)));
     if (!hits.length) out.push(h('div', { class: 'empty' }, '你的人脈中沒有符合的人。\n', h('button', { class: 'btn small primary', onclick: findPeopleModal }, '用 ID 搜尋新朋友')));
   } else {
+    if (kind === 'all' && !S.circle) out.push(...requestSections());
     const circles = S.circles.filter((c) => (kind === 'all' || c.kind === kind) && (!S.circle || c.id === S.circle));
     if (kind === 'all' && !S.circle) {
       const stars = ids.filter((id) => contactOf(id).starred);
@@ -160,6 +161,34 @@ function drawPeopleList() {
     if (!ids.length) out.push(h('div', { class: 'empty' }, '還沒有任何人脈。\n', h('button', { class: 'btn small primary', onclick: findPeopleModal }, '加第一位好友')));
   }
   list.replaceChildren(...out);
+}
+
+// 好友邀請：別人送來的（接受／拒絕）和我送出、還在等對方同意的（取消）
+function requestSections() {
+  const { incoming, outgoing } = S.friendReq;
+  const row = (u, sub, buttons) => h('div', { class: 'person req', onclick: () => contactCard(u.id) },
+    avatar(u.avatar, u.displayName, u.id, 40, u.online),
+    h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName), h('div', { class: 'sub' }, sub)),
+    h('div', { class: 'req-btns', onclick: (e) => e.stopPropagation() }, buttons));
+  const out = [];
+  if (incoming.length) out.push(h('div', { class: 'section-title' }, `好友邀請・${incoming.length}`),
+    ...incoming.map((u) => row(u, `ID ${u.username}`, [
+      h('button', { class: 'btn small', onclick: () => declineFriend(u) }, '拒絕'),
+      h('button', { class: 'btn small primary', onclick: () => acceptFriend(u) }, '接受')])));
+  if (outgoing.length) out.push(h('div', { class: 'section-title' }, `等待對方同意・${outgoing.length}`),
+    ...outgoing.map((u) => row(u, '已送出好友邀請', [
+      h('button', { class: 'btn small', onclick: () => cancelFriendRequest(u) }, '取消邀請')])));
+  return out;
+}
+/** 依好友狀態顯示的按鈕：加好友／接受／已邀請（點了取消） */
+function friendButton(u, after) {
+  const done = async (p) => { if (await p) after?.(); };
+  switch (friendStatus(u.id)) {
+    case 'friends': return null;
+    case 'incoming': return h('button', { class: 'btn small primary', onclick: (e) => { e.stopPropagation(); done(acceptFriend(u)); } }, '接受好友邀請');
+    case 'outgoing': return h('button', { class: 'btn small', title: '點一下取消邀請', onclick: (e) => { e.stopPropagation(); done(cancelFriendRequest(u)); } }, '已送出邀請');
+    default: return h('button', { class: 'btn small primary', onclick: (e) => { e.stopPropagation(); done(addFriend(u)); } }, '加好友');
+  }
 }
 
 let collapsedSet = null;
@@ -191,7 +220,7 @@ function personRow(id, why, inCircle) {
       h('div', { class: 'name' }, u.displayName, c.starred ? h('span', { class: 'star' }, '★') : null),
       h('div', { class: 'sub' + (why ? ' why' : '') }, sub)),
     inCircle ? h('span', { class: 'cdots', title: '也在其他圈子' }, circlesOf(id).filter((x) => x.id !== inCircle).slice(0, 4).map((x) => h('i', { style: { background: x.color }, title: x.name }))) : circleDots(id),
-    iconBtn('chat', (e) => { e.stopPropagation(); openDirect(id); }, '聊天', 'row-btn'));
+    isFriend(id) || directChatWith(id) ? iconBtn('chat', (e) => { e.stopPropagation(); openDirect(id); }, '聊天', 'row-btn') : null);
 }
 
 function circleMenu(c, x, y) {
@@ -273,7 +302,9 @@ async function contactCard(uid) {
   if (uid === S.me.id) return setView('settings');
   if (!uid) return toast('這個帳號已被刪除');
   const raw = S.users.get(uid) || { id: uid, displayName: '使用者' };
-  const isFriend = S.friends.some((f) => f.id === uid);
+  const status = friendStatus(uid);
+  const canChat = status === 'friends' || !!directChatWith(uid);
+  const reopen = () => { closeAllModals(); contactCard(uid); };
   const ct = { ...contactOf(uid), tags: [...contactOf(uid).tags] };
   const f = {
     nickname: h('input', { class: 'input', value: ct.nickname, maxlength: 30, placeholder: raw.displayName }),
@@ -298,7 +329,7 @@ async function contactCard(uid) {
           } catch (e) { toast(e.message); }
         } }, c.name, on ? ' ✓' : '');
       }))) : null;
-    }),
+    }).filter(Boolean),
     h('button', { class: 'cchip add', onclick: () => circleEditor(null, 'social') }, '＋ 新圈子'));
   drawChips();
   const groups = sharedGroups(uid);
@@ -309,7 +340,11 @@ async function contactCard(uid) {
       h('div', { class: 'cc-name' }, u.displayName, starBtn),
       h('div', { class: 'cc-sub' }, ct.nickname ? `本名 ${raw.displayName}・` : '', `ID ${raw.username || '—'}`),
       raw.statusMsg ? h('div', { class: 'cc-status' }, `「${raw.statusMsg}」`) : null,
-      h('div', { class: 'cc-sub' }, presenceText(raw))),
+      h('div', { class: 'cc-sub' }, presenceText(raw)),
+      status === 'friends' ? null : h('div', { class: 'cc-friend' },
+        h('small', {}, status === 'incoming' ? '對方想加你為好友' : status === 'outgoing' ? '等待對方同意好友邀請' : '還不是好友，對方同意後才能聊天'),
+        status === 'incoming' ? h('button', { class: 'btn small', onclick: async () => { if (await declineFriend(raw)) reopen(); } }, '拒絕') : null,
+        friendButton(raw, reopen))),
     h('div', { class: 'cc-sec' }, h('h4', {}, '所屬圈子', h('small', {}, '點一下加入／移出')), chips),
     groups.length ? h('div', { class: 'cc-sec' }, h('h4', {}, `共同群組・${groups.length}`), h('div', { class: 'cc-groups' },
       groups.map((g) => h('button', { class: 'cchip', onclick: () => { closeAllModals(); openChat(g.id); } }, g.name)))) : null,
@@ -325,14 +360,14 @@ async function contactCard(uid) {
         ? h('button', { onclick: async () => { try { await setBlocked(uid, false); toast('已解除封鎖'); closeAllModals(); contactCard(uid); } catch (e) { toast(e.message); } } }, icon('ban'), '解除封鎖')
         : h('button', { onclick: async () => { if ((await blockUserFlow(uid)) !== false) { closeAllModals(); contactCard(uid); } } }, icon('ban'), '封鎖'),
       h('button', { onclick: () => reportModal({ userId: uid }) }, icon('flag'), '檢舉'))), [
-    isFriend
+    status === 'friends'
       ? { label: '刪除好友', danger: true, onClick: async () => {
         if (!(await confirmBox(`把 ${u.displayName} 從好友中移除？`))) return false;
         await api('DELETE', `/api/friends/${uid}`); await loadFriends(); refreshPeopleViews();
       } }
       : null,
     { label: '儲存', onClick: () => saveContact() },
-    { label: '聊天', primary: true, onClick: async () => { await saveContact(true); openDirect(uid); } },
+    canChat ? { label: '聊天', primary: true, onClick: async () => { await saveContact(true); openDirect(uid); } } : null,
   ].filter(Boolean), null, 'wide');
 
   async function saveContact(quiet) {
@@ -363,11 +398,9 @@ function findPeopleModal() {
       results.replaceChildren(...(users.length ? users.map((u) => h('div', { class: 'pick-item' },
         avatar(u.avatar, u.displayName, u.id, 40, u.online),
         h('div', { class: 'n' }, h('div', {}, u.displayName), h('small', { style: { color: 'var(--muted)' } }, `ID ${u.username}`)),
-        u.isFriend || S.friends.some((x) => x.id === u.id)
+        isFriend(u.id)
           ? h('button', { class: 'btn small', onclick: () => { closeAllModals(); contactCard(u.id); } }, '人脈卡')
-          : h('button', { class: 'btn small primary', onclick: async () => {
-            await addFriend(u); refreshPeopleViews(); closeAllModals(); contactCard(u.id);
-          } }, '加好友'))) : [h('div', { class: 'empty' }, '找不到使用者')]));
+          : friendButton(u, () => input.dispatchEvent(new Event('input'))))) : [h('div', { class: 'empty' }, '找不到使用者')]));
     }, 250);
   } });
   modal('加好友', [input, results]);

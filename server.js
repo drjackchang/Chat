@@ -206,6 +206,23 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
     db.exec("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users)");
   }
 }
+// ── 好友改成雙向、要對方同意：friends 一律成對存（A→B 和 B→A），邀請放在 friend_requests。
+//    第一次升級時，互相加過的保留為好友；只有一方加的改成「等對方同意」的邀請。
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'friend_requests'").get()) {
+  db.exec(`CREATE TABLE friend_requests (
+    from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (from_id, to_id)
+  );
+  CREATE INDEX idx_friend_requests_to ON friend_requests(to_id);
+  INSERT INTO friend_requests (from_id, to_id, created_at)
+    SELECT f.user_id, f.friend_id, f.created_at FROM friends f
+    WHERE NOT EXISTS (SELECT 1 FROM friends r WHERE r.user_id = f.friend_id AND r.friend_id = f.user_id);
+  DELETE FROM friends WHERE NOT EXISTS (SELECT 1 FROM friends r WHERE r.user_id = friends.friend_id AND r.friend_id = friends.user_id);`);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM friend_requests').get().n;
+  if (n) console.log(`好友改為需要對方同意：${n} 筆單方面的好友已轉成好友邀請`);
+}
 
 // ── 可在管理後台調整的設定（覆蓋環境變數）
 const getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
@@ -271,6 +288,12 @@ function requireAdmin(u) { if (!isAdmin(u)) fail(403, '需要管理員權限'); 
 // ── 封鎖
 const hasBlocked = (a, b) => !!q('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?').get(a, b);
 const blockedEither = (a, b) => hasBlocked(a, b) || hasBlocked(b, a);
+const areFriends = (a, b) => !!db.prepare('SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ?').get(a, b);
+// 解除好友關係與雙方之間的邀請（刪除好友、封鎖時用）
+function unfriend(a, b) {
+  db.prepare('DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)').run(a, b, b, a);
+  db.prepare('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)').run(a, b, b, a);
+}
 
 // ── 不當字詞過濾：以全形星號遮蔽
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -526,7 +549,10 @@ route('GET', '/api/users/search', ({ user, query }) => {
   const rows = q(`SELECT * FROM users WHERE id != ? AND banned = 0 AND (username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')
                   ORDER BY (username = ?) DESC, username LIMIT 20`).all(user.id, s + '%', '%' + s + '%', s);
   const friendSet = new Set(q('SELECT friend_id FROM friends WHERE user_id = ?').all(user.id).map((r) => r.friend_id));
-  return { users: rows.map((u) => ({ ...publicUser(u), isFriend: friendSet.has(u.id) })) };
+  const outSet = new Set(q('SELECT to_id FROM friend_requests WHERE from_id = ?').all(user.id).map((r) => r.to_id));
+  const inSet = new Set(q('SELECT from_id FROM friend_requests WHERE to_id = ?').all(user.id).map((r) => r.from_id));
+  return { users: rows.map((u) => ({ ...publicUser(u), isFriend: friendSet.has(u.id),
+    friendStatus: friendSet.has(u.id) ? 'friends' : outSet.has(u.id) ? 'outgoing' : inSet.has(u.id) ? 'incoming' : null })) };
 });
 
 route('GET', '/api/friends', ({ user }) => ({
@@ -534,15 +560,70 @@ route('GET', '/api/friends', ({ user }) => ({
               ORDER BY u.display_name COLLATE NOCASE`).all(user.id).map(publicUser),
 }));
 
+// 好友邀請：對方同意才成為好友。對方也邀請過我的話，直接成為好友。
+function makeFriends(a, b) {
+  const t = now();
+  q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(a, b, t);
+  q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(b, a, t);
+  q('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)').run(a, b, b, a);
+  for (const id of [a, b]) sendToUser(id, { type: 'friends' });
+}
+function pushFriendRequest(from, toId) {
+  try {
+    const en = isEn(toId);
+    const payload = { title: from.display_name, body: en ? 'sent you a friend request' : '想加你為好友', icon: from.avatar || '/icon-192.png', tag: 'friend-' + from.id, badge: unreadTotal(toId) };
+    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(toId)) sendPush(sub, payload).catch(() => {});
+    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(toId)) sendApns(dev, payload).catch(() => {});
+    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(toId)) sendFcm(dev, payload).catch(() => {});
+  } catch (e) { console.error(e); }
+}
+const requestUsers = (sql, uid) => q(sql).all(uid).map((u) => ({ ...publicUser(u), requestedAt: u.requested_at }));
+route('GET', '/api/friends/requests', ({ user }) => ({
+  incoming: requestUsers(`SELECT u.*, r.created_at AS requested_at FROM friend_requests r JOIN users u ON u.id = r.from_id
+    WHERE r.to_id = ? AND u.banned = 0 ORDER BY r.created_at DESC`, user.id),
+  outgoing: requestUsers(`SELECT u.*, r.created_at AS requested_at FROM friend_requests r JOIN users u ON u.id = r.to_id
+    WHERE r.from_id = ? ORDER BY r.created_at DESC`, user.id),
+}));
 route('POST', '/api/friends', ({ user, body }) => {
   const target = getUser(body.userId);
-  if (!target || target.id === user.id) fail(400, '無效的使用者');
-  q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now());
-  return { friend: publicUser(target) };
+  if (!target || target.id === user.id || target.banned) fail(400, '無效的使用者');
+  if (areFriends(user.id, target.id)) return { status: 'friends', friend: publicUser(target) };
+  if (blockedEither(user.id, target.id)) fail(403, '無法加這位使用者為好友');
+  if (q('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?').get(target.id, user.id)) {
+    makeFriends(user.id, target.id);
+    return { status: 'friends', friend: publicUser(target) };
+  }
+  const recent = q('SELECT COUNT(*) AS n FROM friend_requests WHERE from_id = ? AND created_at > ?').get(user.id, now() - 86400e3).n;
+  if (recent >= 50) fail(429, '今天送出的好友邀請太多了，請明天再試');
+  const fresh = q('INSERT OR IGNORE INTO friend_requests (from_id, to_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now()).changes;
+  if (fresh) {
+    sendToUser(target.id, { type: 'friends', request: publicUser(user) });
+    pushFriendRequest(user, target.id);
+  }
+  sendToUser(user.id, { type: 'friends' });
+  return { status: 'outgoing', friend: publicUser(target) };
 });
-
+route('POST', '/api/friends/requests/:id/accept', ({ user, params }) => {
+  const from = getUser(params.id);
+  if (!from || !q('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?').get(from.id, user.id)) fail(404, '這個好友邀請已經不存在');
+  makeFriends(user.id, from.id);
+  return { friend: publicUser(from) };
+});
+route('POST', '/api/friends/requests/:id/decline', ({ user, params }) => {
+  q('DELETE FROM friend_requests WHERE from_id = ? AND to_id = ?').run(Number(params.id), user.id);
+  sendToUser(user.id, { type: 'friends' });
+  return { ok: true };
+});
+route('DELETE', '/api/friends/requests/:id', ({ user, params }) => {
+  const id = Number(params.id);
+  q('DELETE FROM friend_requests WHERE from_id = ? AND to_id = ?').run(user.id, id);
+  for (const uid of [user.id, id]) sendToUser(uid, { type: 'friends' });
+  return { ok: true };
+});
 route('DELETE', '/api/friends/:id', ({ user, params }) => {
-  q('DELETE FROM friends WHERE user_id = ? AND friend_id = ?').run(user.id, Number(params.id));
+  const id = Number(params.id);
+  unfriend(user.id, id);
+  for (const uid of [user.id, id]) sendToUser(uid, { type: 'friends' });
   return { ok: true };
 });
 
@@ -564,6 +645,7 @@ route('POST', '/api/chats', ({ user, body }) => {
       WHERE c.type = 'direct' LIMIT 1`).get(user.id, other.id);
     if (existing) return { chat: chatSummary(existing.id, user.id) };
     if (blockedEither(user.id, other.id)) fail(403, '無法與此使用者開始聊天');
+    if (!areFriends(user.id, other.id)) fail(403, '要先成為好友才能聊天');
     const id = Number(q(`INSERT INTO chats (type, created_by, created_at) VALUES ('direct', ?, ?)`).run(user.id, t).lastInsertRowid);
     q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, user.id, t);
     q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, other.id, t);
@@ -575,6 +657,7 @@ route('POST', '/api/chats', ({ user, body }) => {
     if (!name) fail(400, '請輸入群組名稱');
     const ids = [...new Set((Array.isArray(body.memberIds) ? body.memberIds : []).map(Number))]
       .filter((id) => id !== user.id && getUser(id));
+    if (ids.some((id) => !areFriends(user.id, id))) fail(403, '只能把好友加進群組');
     const id = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('group', ?, ?, ?)`).run(name, user.id, t).lastInsertRowid);
     for (const uid of [user.id, ...ids]) q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, uid, t);
     postMessage(id, null, 'system', `${user.display_name} 建立了群組「${name}」`);
@@ -618,6 +701,8 @@ route('POST', '/api/chats/:id/members', ({ user, params, body }) => {
   const chatId = requireMember(user.id, params.id);
   const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
   if (chat.type !== 'group') fail(400, '只有群組可以邀請成員');
+  const ids = [...new Set((body.userIds || []).map(Number))];
+  if (ids.some((id) => !isMember(id, chatId) && getUser(id) && !areFriends(user.id, id))) fail(403, '只能把好友加進群組');
   const added = [];
   for (const id of [...new Set((body.userIds || []).map(Number))]) {
     const u = getUser(id);
@@ -708,7 +793,6 @@ function addCircleMembers(userId, circleId, ids) {
   for (const id of [...new Set((ids || []).map(Number))]) {
     if (id === userId || !getUser(id)) continue;
     q('INSERT OR IGNORE INTO circle_members (circle_id, user_id) VALUES (?, ?)').run(circleId, id);
-    q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(userId, id, now());
   }
 }
 
@@ -746,6 +830,8 @@ route('DELETE', '/api/circles/:id/members/:uid', ({ user, params }) => {
 route('POST', '/api/circles/:id/chat', ({ user, params }) => {
   const c = ownCircle(user.id, params.id);
   if (c.chat_id && isMember(user.id, c.chat_id)) return { chat: chatSummary(c.chat_id, user.id) };
+  const strangers = circleOut(c).memberIds.filter((id) => !areFriends(user.id, id)).map((id) => getUser(id)?.display_name).filter(Boolean);
+  if (strangers.length) fail(403, `圈子裡還有不是好友的人：${strangers.join('、')}。等對方同意好友邀請，或先把他們移出圈子`);
   const t = now();
   const name = c.name.slice(0, 40);
   const id = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('group', ?, ?, ?)`).run(name, user.id, t).lastInsertRowid);
@@ -774,7 +860,6 @@ route('PUT', '/api/contacts/:id', ({ user, params, body }) => {
        met_at = excluded.met_at, note = excluded.note, tags = excluded.tags, starred = excluded.starred, updated_at = excluded.updated_at`)
     .run(user.id, target.id, str(body.nickname, 30), str(body.company, 60), str(body.metAt, 60), str(body.note, 1000),
       [...new Set(tags)].join(','), body.starred ? 1 : 0, now());
-  q('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now());
   return { ok: true };
 });
 
@@ -787,7 +872,8 @@ route('POST', '/api/blocks', ({ user, body }) => {
   const target = getUser(body.userId);
   if (!target || target.id === user.id) fail(400, '無效的使用者');
   q('INSERT OR IGNORE INTO blocks (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now());
-  q('DELETE FROM friends WHERE user_id = ? AND friend_id = ?').run(user.id, target.id);
+  unfriend(user.id, target.id);
+  for (const uid of [user.id, target.id]) sendToUser(uid, { type: 'friends' });
   return { ok: true };
 });
 route('DELETE', '/api/blocks/:id', ({ user, params }) => {
@@ -833,7 +919,8 @@ route('POST', '/api/reports', ({ user, body }) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, targetId, messageId, chatId, reason, detail, JSON.stringify(snapshot), now());
   if (body.block && targetId) {
     q('INSERT OR IGNORE INTO blocks (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(user.id, targetId, now());
-    q('DELETE FROM friends WHERE user_id = ? AND friend_id = ?').run(user.id, targetId);
+    unfriend(user.id, targetId);
+    for (const uid of [user.id, targetId]) sendToUser(uid, { type: 'friends' });
   }
   notifyAdmins();
   return { ok: true };
