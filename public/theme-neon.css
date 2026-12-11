@@ -575,7 +575,7 @@ mark { background: color-mix(in srgb, #facc15 50%, transparent); color: inherit;
 .lightbox img { max-width: 94vw; max-height: 88vh; object-fit: contain; border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
 .lightbox .lb-tools { position: absolute; top: 14px; right: 14px; display: flex; gap: 8px; }
 .lightbox .icon-btn { color: #fff; background: rgba(255,255,255,.14); }
-.toasts { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 300; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.toasts { position: fixed; bottom: calc(28px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 300; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { background: color-mix(in srgb, #13111c 88%, transparent); backdrop-filter: blur(12px); color: #fff; padding: 11px 20px; border-radius: 16px; font-size: .9em; font-weight: 550; box-shadow: var(--shadow); animation: rise .25s cubic-bezier(.2, .9, .3, 1.2); }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -596,7 +596,8 @@ mark { background: color-mix(in srgb, #facc15 50%, transparent); color: inherit;
   }
   .rail-logo, .rail .spacer, .rail .conn, .rail .theme-btn, .rail-sep, .rail-circles { display: none; }
   .rail .me { margin: 0; }
-  .side { width: 100%; flex: 1; padding-bottom: 86px; }
+  /* 浮動分頁列：高 64px、離底 10px + 系統導覽列（安全區），列表底部要留出這段，最後一項才不會被蓋住 */
+  .side { width: 100%; flex: 1; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   .side-head { padding-top: calc(18px + env(safe-area-inset-top)); }
   .main { display: none; }
   .shell.in-chat .main { display: flex; position: fixed; inset: 0; z-index: 40; padding-top: env(safe-area-inset-top); }
