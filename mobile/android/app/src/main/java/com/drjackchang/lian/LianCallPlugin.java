@@ -54,6 +54,8 @@ public class LianCallPlugin extends Plugin {
     private String wanted = "earpiece";   // 使用者（或預設）要的路徑：earpiece | speaker
     private String lastRoute = null;      // 上次通知網頁的路徑，避免重複送事件
     private boolean legacyBt = false;     // Android 11 以下：是否已開啟藍牙 SCO
+    private int reasserts = 0;            // 通話中被別人（WebView 的 WebRTC）改掉通訊裝置後，改回來的次數
+    private int retries = 0;              // setCommunicationDevice 沒切成功時重試的次數
 
     private AudioDeviceCallback deviceCallback;
     private AudioManager.OnCommunicationDeviceChangedListener commListener;
@@ -161,6 +163,8 @@ public class LianCallPlugin extends Plugin {
             video = Boolean.TRUE.equals(call.getBoolean("video", false));
             active = true;
             lastRoute = null;
+            reasserts = 0;
+            retries = 0;
             am.setMode(AudioManager.MODE_IN_COMMUNICATION);
             // 預設：語音走聽筒、視訊走擴音；但已經接著耳機或藍牙時優先用它們
             wanted = (video && findExternal() == null) ? "speaker" : "earpiece";
@@ -198,6 +202,49 @@ public class LianCallPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** 診斷用：目前的通訊裝置、可用的裝置、音訊模式、藍牙權限（網頁寫進通話步驟，送到伺服器日誌） */
+    @PluginMethod
+    public void diag(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("text", diagText());
+        call.resolve(ret);
+    }
+
+    @SuppressWarnings("deprecation")
+    private String diagText() {
+        StringBuilder b = new StringBuilder();
+        b.append("mode=").append(am.getMode());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AudioDeviceInfo cur = am.getCommunicationDevice();
+            b.append(" cur=").append(cur == null ? "none" : typeName(cur.getType()));
+            b.append(" avail=");
+            for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) b.append(typeName(d.getType())).append(',');
+            b.append(" btPerm=").append(getPermissionState("bluetooth") == PermissionState.GRANTED ? 1 : 0);
+        } else {
+            b.append(" sco=").append(am.isBluetoothScoOn() ? 1 : 0).append(" spk=").append(am.isSpeakerphoneOn() ? 1 : 0);
+        }
+        b.append(" outs=");
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) b.append(typeName(d.getType())).append(',');
+        b.append(" vol=").append(am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)).append('/').append(am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL));
+        b.append(" re=").append(reasserts).append(" retry=").append(retries);
+        return b.toString();
+    }
+
+    private static String typeName(int t) {
+        switch (t) {
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE: return "ear";
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "spk";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "sco";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "a2dp";
+            case AudioDeviceInfo.TYPE_BLE_HEADSET: return "bleHead";
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER: return "bleSpk";
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET: return "wired";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: return "wiredHp";
+            case AudioDeviceInfo.TYPE_USB_HEADSET: return "usb";
+            default: return "t" + t;
+        }
+    }
+
     @PluginMethod
     public void end(PluginCall call) {
         cleanup();
@@ -225,7 +272,13 @@ public class LianCallPlugin extends Plugin {
             }
             if (pick != null) {
                 AudioDeviceInfo cur = am.getCommunicationDevice();
-                if (cur == null || cur.getId() != pick.getId()) am.setCommunicationDevice(pick);
+                if (cur == null || cur.getId() != pick.getId()) {
+                    // 通話模式要先設好，切到藍牙才會建立通話用的連線（HFP／LE Audio）
+                    if (am.getMode() != AudioManager.MODE_IN_COMMUNICATION) am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    boolean ok = am.setCommunicationDevice(pick);
+                    // 藍牙剛連上時可能還沒準備好，稍後再試幾次
+                    if (!ok && retries < 5) { retries++; main.postDelayed(this::reapply, 500); }
+                }
             }
         } else {
             applyLegacy();
@@ -281,8 +334,8 @@ public class LianCallPlugin extends Plugin {
     }
 
     private static final int[] EXTERNAL = {
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
         AudioDeviceInfo.TYPE_USB_HEADSET,
@@ -340,7 +393,7 @@ public class LianCallPlugin extends Plugin {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commListener == null) {
             // WebView 的 WebRTC 或系統改了通訊裝置時，同步按鈕文字
-            commListener = (device) -> main.post(this::emitIfChanged);
+            commListener = (device) -> main.post(this::onCommDeviceChanged);
             am.addOnCommunicationDeviceChangedListener(getContext().getMainExecutor(), commListener);
         }
     }
@@ -351,6 +404,21 @@ public class LianCallPlugin extends Plugin {
             am.removeOnCommunicationDeviceChangedListener(commListener);
             commListener = null;
         }
+    }
+
+    /** 通訊裝置被改了：WebView 的 WebRTC 有時會自己改回聽筒或清掉，要用藍牙／耳機時改回來（每通最多 6 次，避免互搶） */
+    private synchronized void onCommDeviceChanged() {
+        if (!active) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !"speaker".equals(wanted)) {
+            AudioDeviceInfo ext = findExternal(am.getAvailableCommunicationDevices());
+            AudioDeviceInfo cur = am.getCommunicationDevice();
+            if (ext != null && (cur == null || cur.getId() != ext.getId()) && reasserts < 6) {
+                reasserts++;
+                main.postDelayed(this::reapply, 200);
+                return;
+            }
+        }
+        emitIfChanged();
     }
 
     private synchronized void reapply() {

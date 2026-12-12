@@ -9,7 +9,7 @@ const CALL = { cur: null, ice: null, tone: null, ck: { incoming: new Set(), answ
 function step(c, s) {
   if (!c) return;
   const log = (c.steps ||= []);
-  if (log.length < 40) log.push(`${((Date.now() - (c.t0 || Date.now())) / 1000).toFixed(1)}s ${s}`);
+  if (log.length < 60) log.push(`${((Date.now() - (c.t0 || Date.now())) / 1000).toFixed(1)}s ${s}`);
 }
 
 async function iceConfig() {
@@ -275,6 +275,8 @@ function endCallLocal() {
   CALL.cur = null;
   // 接了卻沒連上：把步驟送到伺服器日誌
   if (c.id && c.state === 'connecting' && !c.startedAt) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: c.steps || [] });
+  // 原生 App 的通話：音訊路徑（聽筒、擴音、藍牙）也送到伺服器日誌，方便查「聽不到聲音」
+  else if (c.id && c.nativeStarted) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: (c.steps || []).filter((x) => /音訊|audio/.test(x)).slice(-40) });
   clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
   nativeCallEnd(c);
   if (c.role === 'callee' && c.id) nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
@@ -380,10 +382,15 @@ function nativeCallStart(c) {
   c.nativeStarted = true;
   if (!CALL.routeListener) {
     CALL.routeListener = true;
-    N.addListener?.('routeChange', ({ route }) => { step(CALL.cur, '音訊改走 ' + route); if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
+    N.addListener?.('routeChange', ({ route }) => { step(CALL.cur, '音訊改走 ' + route); nativeAudioDiag(CALL.cur); if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
   }
   step(c, '原生音訊開始');
-  N.start({ video: !!c.video }).then((r) => { step(c, '音訊走 ' + (r?.route || '?')); if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch((e) => step(c, '原生音訊失敗 ' + (e?.message || e)));
+  N.start({ video: !!c.video }).then((r) => { step(c, '音訊走 ' + (r?.route || '?')); nativeAudioDiag(c); setTimeout(() => nativeAudioDiag(c), 3000); if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch((e) => step(c, '原生音訊失敗 ' + (e?.message || e)));
+}
+// 新版 Android App 才有 diag()：目前的通訊裝置、可用裝置、音訊模式、通話音量
+function nativeAudioDiag(c) {
+  if (!c || CALL.cur !== c) return;
+  nativeCall()?.diag?.().then?.((r) => { if (r?.text) step(c, '音訊狀態 ' + r.text); }).catch?.(() => {});
 }
 function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(() => {}); }
 
