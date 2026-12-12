@@ -60,8 +60,24 @@ async function disablePush(token = S.token) {
   }).catch(() => {});
   await sub.unsubscribe().catch(() => {});
 }
-/** 每次開 App 時重新同步（訂閱可能被瀏覽器更換） */
-function syncPush() { if (pushActive()) enablePush({ quiet: true }); }
+/** 每次開 App 時重新同步（訂閱可能被瀏覽器更換）。
+ *  手機 App 第一次登入時自動開啟推播（像 LINE 一樣裝好就收得到）；只做一次，之後使用者自己關掉就尊重。
+ *  系統通知權限被拒絕或登記失敗時，把開關改回關閉，設定頁才不會顯示已開啟。 */
+function syncPush() {
+  if (NATIVE && !localStorage.getItem('linkup.pushAuto')) {
+    localStorage.setItem('linkup.pushAuto', '1');
+    if (!S.settings.push) {
+      S.settings.push = true; saveSettings();
+      enablePush({ quiet: true }).then((ok) => {
+        if (ok) return;
+        S.settings.push = false; saveSettings();
+        if (S.view === 'settings') renderSide();
+      });
+      return;
+    }
+  }
+  if (pushActive()) enablePush({ quiet: true });
+}
 
 async function testPush() {
   try {
