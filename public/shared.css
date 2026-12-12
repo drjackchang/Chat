@@ -214,3 +214,4 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 .messages .day.stuck span { border-radius: 999px; padding-left: 12px; padding-right: 12px; box-shadow: var(--shadow-sm, 0 2px 8px rgba(0,0,0,.12)); }
 .messages .day.covered { visibility: hidden; }
 .messages:not(.scrolling) .day.stuck { opacity: 0; }
+.chat-item .preview .draft-tag { color: #e5484d; font-weight: 600; }

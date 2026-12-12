@@ -505,7 +505,9 @@ function renderChatList() {
     const typers = [...(S.typing.get(c.id)?.keys() || [])];
     const pv = typers.length
       ? h('div', { class: 'preview typing' }, c.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入…` : '正在輸入…')
-      : h('div', { class: 'preview' }, raw(preview(c.lastMessage, c)) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
+      : c.id !== S.active && getDraft(c.id)
+        ? h('div', { class: 'preview' }, h('span', { class: 'draft-tag' }, '草稿：'), getDraft(c.id).replace(/\s+/g, ' '))
+        : h('div', { class: 'preview' }, raw(preview(c.lastMessage, c)) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
     return h('div', {
       class: 'chat-item' + (c.id === S.active ? ' active' : ''),
       onclick: () => openChat(c.id),
@@ -838,6 +840,7 @@ function renderMain() {
   R.main.ondragleave = () => { if (--dragDepth <= 0) { dragDepth = 0; hint?.remove(); } };
   R.main.ondrop = (e) => { e.preventDefault(); dragDepth = 0; hint?.remove(); sendFiles([...e.dataTransfer.files]); };
   renderChatHeader();
+  if (R.input?.value) { autoGrow(); updateSendBtn(); }
   renderMessages({ keep: 'bottom' });
 }
 function renderChatHeader() {
@@ -937,6 +940,8 @@ function renderMessages({ keep = 'auto' } = {}) {
     el.scrollTop = el.scrollHeight;
     S.msgStick = true;
     R.newBtn?.classList.add('hidden');
+    // 手機剛開畫面時版面可能還在變（鍵盤、安全區、圖片），之後再對齊幾次最底部
+    if (keep === 'bottom') for (const ms of [50, 300, 800]) setTimeout(() => { if (S.msgStick && R.msgList === el) el.scrollTop = el.scrollHeight; }, ms);
   } else if (keep === 'prepend') el.scrollTop = el.scrollHeight - prevH + prevTop;
   else el.scrollTop = prevTop;
   requestAnimationFrame(updateStuckDays);
@@ -1110,7 +1115,7 @@ function renderReplyBar() {
   R.replyBar.replaceChildren(
     icon(S.editing ? 'edit' : 'reply'),
     h('div', { class: 't' }, h('b', {}, S.editing ? '編輯訊息' : `回覆 ${userOf(m.senderId).displayName}`), raw(preview(m))),
-    iconBtn('x', () => { if (S.editing) { R.input.value = ''; autoGrow(); updateSendBtn(); } S.replyTo = null; S.editing = null; renderReplyBar(); }, '取消'));
+    iconBtn('x', () => { if (S.editing) { R.input.value = getDraft(S.active); autoGrow(); updateSendBtn(); } S.replyTo = null; S.editing = null; renderReplyBar(); }, '取消'));
 }
 
 // ── 輸入區
@@ -1125,8 +1130,10 @@ function composerBlocker(chat) {
 function buildComposer() {
   R.replyBar = h('div', { class: 'reply-bar hidden' });
   R.input = h('textarea', { rows: 1, placeholder: '輸入訊息', oninput: onInput, onkeydown: onKey, onpaste: onPaste });
+  R.input.value = getDraft(S.active);
   R.fileIn = h('input', { type: 'file', multiple: true, class: 'hidden', onchange: () => { sendFiles([...R.fileIn.files]); R.fileIn.value = ''; } });
-  R.sendBtn = h('button', { class: 'send-btn', onclick: onSendClick, title: '送出' });
+  // 按下送出時不要把焦點從輸入框搶走，鍵盤才不會收起來
+  R.sendBtn = h('button', { class: 'send-btn', onclick: onSendClick, onmousedown: (e) => e.preventDefault(), onpointerdown: (e) => { if (document.activeElement === R.input) e.preventDefault(); }, title: '送出' });
   R.row = h('div', { class: 'composer-row' },
     iconBtn('clip', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -1158,6 +1165,7 @@ function updateSendBtn() {
 let lastTyping = 0;
 function onInput() {
   autoGrow(); updateSendBtn();
+  if (!S.editing) setDraft(S.active, R.input.value);
   if (R.input.value && Date.now() - lastTyping > 2500 && S.chats.get(S.active)?.type !== 'note') {
     lastTyping = Date.now(); wsSend({ type: 'typing', chatId: S.active });
   }
@@ -1178,8 +1186,25 @@ function sendText() {
   if (!wsReady()) return;
   if (S.editing) wsSend({ type: 'edit', messageId: S.editing.id, text });
   else wsSend({ type: 'send', chatId: S.active, msgType: 'text', text, replyTo: S.replyTo?.id });
-  R.input.value = ''; S.replyTo = null; S.editing = null;
+  if (!S.editing) setDraft(S.active, '');
+  R.input.value = S.editing ? getDraft(S.active) : ''; S.replyTo = null; S.editing = null;
   autoGrow(); updateSendBtn(); renderReplyBar(); lastTyping = 0;
+}
+// 每個聊天室打到一半的字（草稿），離開聊天室或關掉 App 再回來都還在
+function draftKey() { return 'lian-drafts-' + (S.me?.id || ''); }
+function loadDrafts() {
+  if (S.drafts?.key === draftKey()) return S.drafts.map;
+  let map = {};
+  try { map = JSON.parse(localStorage.getItem(draftKey()) || '{}') || {}; } catch { /* ignore */ }
+  S.drafts = { key: draftKey(), map };
+  return map;
+}
+function getDraft(chatId) { return (chatId && loadDrafts()[chatId]) || ''; }
+function setDraft(chatId, text) {
+  if (!chatId) return;
+  const map = loadDrafts();
+  if (text.trim()) map[chatId] = text; else if (map[chatId]) delete map[chatId]; else return;
+  try { localStorage.setItem(draftKey(), JSON.stringify(map)); } catch { /* ignore */ }
 }
 function wsReady() {
   if (S.ws?.readyState === WebSocket.OPEN) return true;
