@@ -35,7 +35,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // 沿用 Capacitor 的 WebChromeClient（相機、麥克風、定位權限照舊），只改「選照片、影片」
-        getBridge().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+        getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
                 if (!onlyMedia(params)) return super.onShowFileChooser(view, callback, params);
