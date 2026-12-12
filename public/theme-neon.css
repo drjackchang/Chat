@@ -703,11 +703,3 @@ mark { background: color-mix(in srgb, #facc15 50%, transparent); color: inherit;
 
 /* 霓光鏈圖示是方形點陣圖，加上圓角 */
 .rail-logo img, .auth-logo img { border-radius: 12px; }
-
-/* iPhone Duo 側邊欄：漂浮輸入膠囊用外距避開側邊，不要把內距撐大 */
-@media (max-width: 760px) {
-  html.side-r .shell.in-chat .main .composer { padding-right: 6px; margin-right: calc(14px + var(--side-w)); }
-  html.side-l .shell.in-chat .main .composer { padding-left: 6px; margin-left: calc(14px + var(--side-w)); }
-  html.side-r .shell.in-chat .main .pin-bar { padding-right: 12px; margin-right: calc(14px + var(--side-w)); }
-  html.side-l .shell.in-chat .main .pin-bar { padding-left: 12px; margin-left: calc(14px + var(--side-w)); }
-}

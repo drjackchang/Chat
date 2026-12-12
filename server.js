@@ -1474,6 +1474,8 @@ function setPresence(uid, isOnline) {
 }
 
 const wsHandlers = {
+  // App 用來確認連線還活著（手機從背景回來時，舊連線可能已經斷了卻沒通知）
+  ping(uid, d, ws) { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong' })); },
   send(uid, d) {
     const chatId = Number(d.chatId);
     if (!isMember(uid, chatId)) return;

@@ -3,7 +3,7 @@
 (() => {
   try {
     const s = JSON.parse(localStorage.getItem('linkup.settings') || '{}');
-    const css = { neon: '/theme-neon.css?v=28', paper: '/theme-paper.css?v=27' }[s.style];
+    const css = { neon: '/theme-neon.css?v=29', paper: '/theme-paper.css?v=27' }[s.style];
     if (css) document.getElementById('style-sheet').setAttribute('href', css);
     document.documentElement.dataset.style = css ? s.style : 'clean';
   } catch { /* 用預設 */ }

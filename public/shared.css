@@ -191,19 +191,11 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
   /* 分頁列不在底部了，列表和按鈕不用再留它的高度 */
   html.side-r .side, html.side-l .side { padding-bottom: env(safe-area-inset-bottom); }
 
-  /* 聊天畫面：標題列、訊息區、輸入列的背景和分隔線延伸到側邊那一欄，內容仍避開動態島 */
+  /* 聊天畫面：整個延伸到側邊那一欄（狀態列只在上方），只有標題列避開動態島 */
   html.side-r .shell.in-chat .main { padding-right: 0; }
   html.side-l .shell.in-chat .main { padding-left: 0; }
   html.side-r .shell.in-chat .chat-head, html.side-r .shell.in-chat .search-bar { padding-right: calc(12px + var(--side-w)); }
   html.side-l .shell.in-chat .chat-head, html.side-l .shell.in-chat .search-bar { padding-left: calc(4px + var(--side-w)); }
-  html.side-r .shell.in-chat .messages { padding-right: calc(12px + var(--side-w)); }
-  html.side-l .shell.in-chat .messages { padding-left: calc(12px + var(--side-w)); }
-  html.side-r .shell.in-chat .composer { padding-right: calc(12px + var(--side-w)); }
-  html.side-l .shell.in-chat .composer { padding-left: calc(12px + var(--side-w)); }
-  html.side-r .shell.in-chat .pin-bar { padding-right: calc(20px + var(--side-w)); }
-  html.side-l .shell.in-chat .pin-bar { padding-left: calc(20px + var(--side-w)); }
-  html.side-r .shell.in-chat .new-btn { right: calc(24px + var(--side-w)); }
-  html.side-l .shell.in-chat .new-btn { left: calc(24px + var(--side-w)); }
 }
 
 /* 雙欄（平板、展開的折疊機）：對話氣泡最寬約 72% */

@@ -90,7 +90,7 @@ const THEMES = [
 // 介面風格：三份獨立的樣式表，切換時直接換掉（theme-boot.js 在載入時先套用，避免閃一下）
 const STYLES = [
   { id: 'clean', name: '清爽', css: '/style.css?v=27', bg: ['#ffffff', '#16191e'] },
-  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=28', bg: ['#f6f4fb', '#07080d'] },
+  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=29', bg: ['#f6f4fb', '#07080d'] },
   { id: 'paper', name: '紙本', css: '/theme-paper.css?v=27', bg: ['#f4efe4', '#171614'] },
 ];
 const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
@@ -1445,6 +1445,7 @@ function connectWS() {
       if (S.active) { if (S.chats.has(S.active)) await loadMessages(S.active); else closeChat(); }
     }
     S.hadConnected = true;
+    wsSend({ type: 'ping' });
     checkUpdate(false);
   };
   ws.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } };
@@ -1456,6 +1457,70 @@ function connectWS() {
   };
 }
 function wsSend(obj) { if (S.ws?.readyState === WebSocket.OPEN) S.ws.send(JSON.stringify(obj)); }
+
+// ── 連線健康檢查：手機從背景回來或換網路時，舊連線可能已經斷了卻還顯示「已連線」，
+// 新訊息就收不到，要回聊天列表再進來才看得到。回到前景時確認連線，聊天室也補抓漏掉的訊息。
+function restartWS() {
+  const old = S.ws;
+  if (old) { old.onclose = null; old.onmessage = null; old.onopen = null; try { old.close(); } catch { /* 已經斷了 */ } }
+  S.ws = null;
+  setConn(false);
+  connectWS();
+}
+function wsCheck() {
+  if (!S.token) return;
+  const ws = S.ws;
+  if (!ws || ws.readyState >= WebSocket.CLOSING) return restartWS();
+  if (ws.readyState !== WebSocket.OPEN) return;
+  // 伺服器還不支援 ping（舊版）就沒辦法確認，直接重連最保險
+  if (!S.pongSeen) return restartWS();
+  const sent = Date.now();
+  wsSend({ type: 'ping' });
+  clearTimeout(S.pongTimer);
+  S.pongTimer = setTimeout(() => { if (S.ws === ws && (S.lastPong || 0) < sent) restartWS(); }, 5000);
+}
+// 聊天室補抓最新訊息：只加上還沒有的、更新有改過的，不動已經往上載入的舊訊息
+async function syncActive() {
+  const id = S.active;
+  if (!id || S.loading.has(id)) return;
+  const cur = S.msgs.get(id);
+  if (!cur) return loadMessages(id);
+  let res;
+  try { res = await api('GET', `/api/chats/${id}/messages?limit=50`); } catch { return; }
+  if (S.active !== id || S.msgs.get(id) !== cur) return;
+  const { messages, hasMore } = res;
+  const last = cur.reduce((a, m) => Math.max(a, m.id), 0);
+  if (messages.length && messages[0].id > last && hasMore) {
+    // 漏掉太多，直接換成最新的一頁
+    S.msgs.set(id, messages); S.hasMore.set(id, hasMore);
+    renderMessages({ keep: 'bottom' }); markRead(id); return;
+  }
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  let changed = false;
+  for (let i = 0; i < cur.length; i++) {
+    const n = byId.get(cur[i].id);
+    if (n && JSON.stringify(n) !== JSON.stringify(cur[i])) { cur[i] = n; changed = true; }
+  }
+  const add = messages.filter((m) => m.id > last);
+  if (add.length) { cur.push(...add); changed = true; }
+  if (!changed) return;
+  const el = R.msgList;
+  const atBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 80 : true;
+  renderMessages({ keep: 'auto' });
+  if (!atBottom && add.some((m) => m.senderId !== S.me.id)) R.newBtn?.classList.remove('hidden');
+  markRead(id);
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!S.token || !S.me) return;
+  // 離開超過 10 秒：確認連線；聊天室補抓訊息（連線正常也抓，避免漏）
+  if (Date.now() - hiddenAt > 10000) wsCheck();
+  syncActive();
+});
+addEventListener('online', () => { if (S.token && S.me) { wsCheck(); syncActive(); } });
+// 開著畫面時每 25 秒確認一次連線（例如 Wi-Fi 換到行動網路）
+setInterval(() => { if (!document.hidden && S.pongSeen && S.ws?.readyState === WebSocket.OPEN) wsCheck(); }, 25000);
 
 async function ensureChat(id) {
   if (S.chats.has(id)) return S.chats.get(id);
@@ -1546,6 +1611,7 @@ async function onEvent(ev) {
       if (S.active === ev.chatId) closeChat(); else scheduleList();
       break;
     }
+    case 'pong': S.lastPong = Date.now(); S.pongSeen = true; break;
     case 'error': toast(ev.message); break;
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});
