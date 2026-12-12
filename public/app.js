@@ -821,6 +821,7 @@ function renderMain() {
   R.msgList.addEventListener('loadedmetadata', stickOnLoad, true);
   R.msgRO?.disconnect();
   R.msgRO = keepScrollOnResize(R.msgList);
+  R.media = new Map();
   R.typingInd = h('div', { class: 'typing-ind' });
   R.newBtn = h('button', { class: 'new-btn hidden', onclick: () => { R.msgList.scrollTop = R.msgList.scrollHeight; R.newBtn.classList.add('hidden'); } }, '↓ 新訊息');
   R.composer = composerBlocker(chat) || buildComposer(chat);
@@ -923,6 +924,7 @@ function renderMessages({ keep = 'auto' } = {}) {
   const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   const prevH = el.scrollHeight, prevTop = el.scrollTop;
   const frag = document.createDocumentFragment();
+  R.mediaUsed = new Set();
   if (!list) frag.append(h('div', { class: 'loading-more' }, '載入中…'));
   else {
     if (S.hasMore.get(chat.id)) frag.append(h('div', { class: 'loading-more' }, '向上捲動載入更多'));
@@ -936,6 +938,7 @@ function renderMessages({ keep = 'auto' } = {}) {
     }
   }
   el.replaceChildren(frag);
+  for (const k of R.media?.keys() || []) if (!R.mediaUsed.has(k)) R.media.delete(k);
   if (keep === 'bottom' || (keep === 'auto' && atBottom)) {
     el.scrollTop = el.scrollHeight;
     S.msgStick = true;
@@ -947,6 +950,20 @@ function renderMessages({ keep = 'auto' } = {}) {
   requestAnimationFrame(updateStuckDays);
 }
 
+// 重畫訊息列表時沿用已經載入的圖片、影片、語音元素：不重新載入、高度不會先縮再撐開，
+// 畫面就不會在傳訊、收訊時跳一下；正在播放的影片或語音也不會被打斷
+function mediaNode(m, make) {
+  const key = m.id + '|' + (m.attachment?.url || '');
+  R.mediaUsed?.add(key);
+  let n = R.media?.get(key);
+  if (!n) { n = make(); R.media?.set(key, n); }
+  return n;
+}
+// 載入前就先佔好圖片、影片的大小，不然載入後把訊息往上推，畫面會跳
+function sized(el, a) {
+  if (a?.w && a?.h) { el.style.aspectRatio = `${a.w} / ${a.h}`; el.style.width = `min(320px, 62vw, ${Math.round(380 * a.w / a.h)}px)`; }
+  return el;
+}
 function linkify(text) {
   const frag = document.createDocumentFragment();
   const re = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'」』）]/g;
@@ -977,12 +994,10 @@ function msgEl(m, prev, chat) {
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
   else if (m.type === 'image') {
     const a = m.attachment;
-    const img = h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a) });
-    // 載入前就先佔好圖片的大小，不然圖片載入後把訊息往上推，打開聊天室會停在比較舊的地方
-    if (a.w && a.h) { img.style.aspectRatio = `${a.w} / ${a.h}`; img.style.width = `min(320px, 62vw, ${Math.round(380 * a.w / a.h)}px)`; }
+    const img = mediaNode(m, () => sized(h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a) }), a));
     bubble = h('div', { class: 'bubble media' }, m.replyTo ? quoteEl(m.replyTo) : null, img);
-  } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }));
-  else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, h('audio', { src: a(m).url, controls: true, preload: 'metadata' }));
+  } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, mediaNode(m, () => sized(h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }), a(m))));
+  else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, mediaNode(m, () => h('audio', { src: a(m).url, controls: true, preload: 'metadata' })));
   else if (m.type === 'file') {
     bubble = h('div', { class: 'bubble' }, h('a', { class: 'file-card', href: a(m).url, download: a(m).name },
       h('div', { class: 'fi' }, icon('file')),
@@ -1119,6 +1134,11 @@ function renderReplyBar() {
 }
 
 // ── 輸入區
+// 照片、影片只開相簿（Android App 會改用系統的相片挑選器），其他檔案開檔案管理
+function pickFiles(accept) {
+  if (accept) R.fileIn.setAttribute('accept', accept); else R.fileIn.removeAttribute('accept');
+  R.fileIn.click();
+}
 function composerBlocker(chat) {
   if (chat?.type !== 'direct') return null;
   if (chat.peerGone) return h('div', { class: 'composer-blocked' }, '對方已刪除帳號，無法再傳送訊息');
@@ -1137,8 +1157,9 @@ function buildComposer() {
   R.row = h('div', { class: 'composer-row' },
     iconBtn('clip', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
-      showMenu(r.left, r.top - 96, [
-        menuItem('照片、影片或檔案', 'clip', () => R.fileIn.click()),
+      showMenu(r.left, r.top - 140, [
+        menuItem('照片、影片', 'image', () => pickFiles('image/*,video/*')),
+        menuItem('檔案', 'file', () => pickFiles('')),
         menuItem('分享位置', 'mapPin', () => shareLocation()),
       ]);
     }, '傳送檔案或位置'),
@@ -1250,6 +1271,18 @@ function imageDims(file) {
     img.src = url;
   });
 }
+function videoDims(file) {
+  return new Promise((res) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    const done = (d) => { clearTimeout(timer); res(d); URL.revokeObjectURL(url); v.removeAttribute('src'); };
+    const timer = setTimeout(() => done({}), 5000);
+    v.preload = 'metadata'; v.muted = true;
+    v.onloadedmetadata = () => done(v.videoWidth && v.videoHeight ? { w: v.videoWidth, h: v.videoHeight } : {});
+    v.onerror = () => done({});
+    v.src = url;
+  });
+}
 async function resizeImage(file, max) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
   const { w, h: hh } = await imageDims(file);
@@ -1274,7 +1307,7 @@ async function sendFiles(files) {
         type = 'image';
         if (file.type !== 'image/gif') file = await resizeImage(file, 2560);
         extra = await imageDims(file);
-      } else if (file.type.startsWith('video/')) type = 'video';
+      } else if (file.type.startsWith('video/')) { type = 'video'; extra = await videoDims(file); }
       else if (file.type.startsWith('audio/')) type = 'audio';
       const att = await uploadXHR(file, (p) => { t.textContent = window.t(`上傳中 ${file.name}… ${Math.round(p * 100)}%`); });
       if (wsReady()) wsSend({ type: 'send', chatId, msgType: type, attachment: { ...att, ...extra, mime: file.type } });
@@ -1437,12 +1470,73 @@ function confirmBox(text) {
     ], () => resolve(result));
   });
 }
+// 看大圖：兩指縮放、放大後拖曳移動、點兩下放大／還原、電腦用滾輪縮放；點旁邊空白處或 ✕ 關閉
 function lightbox(att) {
-  const lb = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === lb || e.target.tagName === 'IMG') lb.remove(); } },
-    h('img', { src: att.url, alt: att.name }),
+  const img = h('img', { src: att.url, alt: att.name, draggable: 'false' });
+  const lb = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === lb && !moved) lb.remove(); } },
+    img,
     h('div', { class: 'lb-tools' },
       h('a', { class: 'icon-btn', href: att.url, download: att.name, title: '下載' }, icon('download')),
       iconBtn('x', () => lb.remove(), '關閉')));
+  let s = 1, tx = 0, ty = 0, moved = false, lastTap = 0, start = null;
+  const pts = new Map();
+  const box = () => { const t = img.style.transform; img.style.transform = ''; const r = img.getBoundingClientRect(); img.style.transform = t; return r; };
+  const apply = (anim) => {
+    img.style.transition = anim ? 'transform .2s ease' : '';
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+  };
+  // 縮放時讓手指（或滑鼠）底下那一點留在原位
+  const zoomAt = (ns, px, py, b = box()) => {
+    ns = Math.min(6, Math.max(1, ns));
+    const ux = (px - b.left - tx) / s, uy = (py - b.top - ty) / s;
+    s = ns; tx = px - b.left - s * ux; ty = py - b.top - s * uy;
+  };
+  // 放大後不能把圖片拖到露出一大片空白；比畫面小的方向置中
+  const clamp = (b = box()) => {
+    if (s <= 1.01) { s = 1; tx = 0; ty = 0; return; }
+    const w = b.width * s, hh = b.height * s;
+    tx = w <= innerWidth ? (b.width - w) / 2 : Math.min(-b.left, Math.max(innerWidth - b.left - w, tx));
+    ty = hh <= innerHeight ? (b.height - hh) / 2 : Math.min(-b.top, Math.max(innerHeight - b.top - hh, ty));
+  };
+  const mid = () => { const [a, c] = [...pts.values()]; return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, d: Math.hypot(a.x - c.x, a.y - c.y) }; };
+  const begin = () => { start = { s, tx, ty, b: box(), ...(pts.size >= 2 ? mid() : [...pts.values()][0]) }; };
+  lb.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.lb-tools')) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) moved = false;
+    lb.setPointerCapture?.(e.pointerId);
+    begin();
+  });
+  lb.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId) || !start) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size >= 2) {
+      const m = mid();
+      s = start.s; tx = start.tx + (m.x - start.x); ty = start.ty + (m.y - start.y);
+      zoomAt(start.s * (m.d / (start.d || 1)), m.x, m.y, start.b);
+      moved = true;
+    } else {
+      const p = pts.get(e.pointerId);
+      if (Math.hypot(p.x - start.x, p.y - start.y) > 8) moved = true;
+      if (s > 1) { tx = start.tx + (p.x - start.x); ty = start.ty + (p.y - start.y); }
+    }
+    apply(false);
+  });
+  const end = (e) => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size) { begin(); return; }
+    start = null;
+    // 點兩下：放大到點的位置，已放大就還原
+    if (!moved && e.target === img) {
+      const now = Date.now();
+      if (now - lastTap < 300) { if (s > 1) s = 1; else zoomAt(2.5, e.clientX, e.clientY); lastTap = 0; }
+      else lastTap = now;
+    }
+    clamp(); apply(true);
+  };
+  lb.addEventListener('pointerup', end);
+  lb.addEventListener('pointercancel', end);
+  lb.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(s * Math.exp(-e.deltaY / 300), e.clientX, e.clientY); clamp(); apply(false); }, { passive: false });
   document.body.append(lb);
 }
 

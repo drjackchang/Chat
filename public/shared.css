@@ -215,3 +215,6 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 .messages .day.covered { visibility: hidden; }
 .messages:not(.scrolling) .day.stuck { opacity: 0; }
 .chat-item .preview .draft-tag { color: #e5484d; font-weight: 600; }
+/* 看大圖：手勢交給程式處理（兩指縮放、拖曳），不要捲動或放大整個頁面 */
+.lightbox { touch-action: none; overflow: hidden; }
+.lightbox img { touch-action: none; transform-origin: 0 0; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: zoom-in; }

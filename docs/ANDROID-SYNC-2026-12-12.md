@@ -31,3 +31,9 @@ NAS 日誌顯示網路沒問題：那通電話有接聽、有連上，兩邊在�
 - `cur=sco` 但 `vol=0/…`：藍牙通話音量是 0 → 通話中按音量鍵調大。
 - `cur=ear` 或 `cur=none` 且 `avail` 有 `sco`／`bleHead`：沒切過去，`re` 到 6 表示一直被改回去 → 需要再查 WebView 的音訊處理。
 - `avail` 沒有 `sco`／`bleHead`、`outs` 只有 `a2dp`：耳機沒開通話功能（HFP），檢查手機藍牙設定裡這副耳機的「通話」選項。
+
+## 同一次建置也包含（2026-12-12 下午）
+
+- **相簿選照片、影片**：`MainActivity.java` 換掉 WebChromeClient 的「選檔案」部分。網頁的 accept 如果只有 `image/*`、`video/*`，就開系統的相片挑選器，可以一次選 20 個；其他檔案照舊開檔案管理。相機、麥克風、定位權限仍由 Capacitor 原本的 `BridgeWebChromeClient` 處理。
+- **分享位置**：`AndroidManifest.xml` 加上 `ACCESS_COARSE_LOCATION`、`ACCESS_FINE_LOCATION`。以前沒有宣告，所以 App 沒辦法要定位權限，設定裡也看不到「位置」。裝新版後第一次按「分享位置」，會跳出要權限的視窗。
+- 這兩項也還沒編譯過。如果 `getBridge().setWebChromeClient(...)` 或 `PickVisualMediaRequest.Builder` 編譯失敗，把錯誤訊息貼回來。

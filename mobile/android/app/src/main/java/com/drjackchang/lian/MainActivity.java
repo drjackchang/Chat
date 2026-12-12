@@ -1,16 +1,30 @@
 package com.drjackchang.lian;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity {
 
     /** App 畫面正在前景：來電推播交給網頁顯示，不再跳原生來電畫面 */
     static volatile boolean visible = false;
+
+    /** 網頁選「照片、影片」時改開系統的相片挑選器（像 LINE 開相簿），不開檔案管理 */
+    private ValueCallback<Uri[]> mediaCallback;
+    private final ActivityResultLauncher<PickVisualMediaRequest> mediaPicker =
+        registerForActivityResult(new ActivityResultContracts.PickMultipleVisualMedia(20), this::onMediaPicked);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -20,6 +34,47 @@ public class MainActivity extends BridgeActivity {
         showOverLockIfAnswering(getIntent());
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // 沿用 Capacitor 的 WebChromeClient（相機、麥克風、定位權限照舊），只改「選照片、影片」
+        getBridge().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+                if (!onlyMedia(params)) return super.onShowFileChooser(view, callback, params);
+                if (mediaCallback != null) mediaCallback.onReceiveValue(null);
+                mediaCallback = callback;
+                try {
+                    mediaPicker.launch(new PickVisualMediaRequest.Builder()
+                        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo.INSTANCE)
+                        .build());
+                } catch (Exception e) {
+                    mediaCallback = null;
+                    return super.onShowFileChooser(view, callback, params);
+                }
+                return true;
+            }
+        });
+    }
+
+    /** accept 只有 image/*、video/*（而且不是要直接開相機拍）才用相片挑選器 */
+    private static boolean onlyMedia(WebChromeClient.FileChooserParams params) {
+        if (params.isCaptureEnabled()) return false;
+        String[] types = params.getAcceptTypes();
+        boolean any = false;
+        if (types != null) for (String raw : types) {
+            for (String t : raw.split(",")) {
+                t = t.trim();
+                if (t.isEmpty()) continue;
+                if (!t.startsWith("image/") && !t.startsWith("video/")) return false;
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    private void onMediaPicked(List<Uri> uris) {
+        ValueCallback<Uri[]> cb = mediaCallback;
+        mediaCallback = null;
+        if (cb == null) return;
+        cb.onReceiveValue(uris == null || uris.isEmpty() ? null : uris.toArray(new Uri[0]));
     }
 
     @Override
