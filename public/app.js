@@ -714,7 +714,7 @@ async function openChat(id, jumpId) {
   R.shell.classList.add('in-chat');
   renderMain();
   if (!S.msgs.has(id)) await loadMessages(id);
-  else renderMessages({ keep: 'bottom' });
+  else { renderMessages({ keep: 'bottom' }); syncActive(); }
   if (jumpId) jumpTo(jumpId);
   markRead(id);
   if (S.showInfo) renderInfo();
@@ -1448,7 +1448,7 @@ function connectWS() {
     wsSend({ type: 'ping' });
     checkUpdate(false);
   };
-  ws.onmessage = (e) => { try { onEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } };
+  ws.onmessage = (e) => { S.lastRx = Date.now(); try { onEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   ws.onclose = (e) => {
     setConn(false);
     if (e.code === 4001) return logout(true);
@@ -1456,7 +1456,11 @@ function connectWS() {
     if (S.token) setTimeout(connectWS, Math.min(1000 * 2 ** S.wsRetry++, 15000));
   };
 }
-function wsSend(obj) { if (S.ws?.readyState === WebSocket.OPEN) S.ws.send(JSON.stringify(obj)); }
+function wsSend(obj) {
+  if (S.ws?.readyState !== WebSocket.OPEN) return;
+  S.ws.send(JSON.stringify(obj));
+  if (obj.type === 'send') expectEcho();
+}
 
 // ── 連線健康檢查：手機從背景回來或換網路時，舊連線可能已經斷了卻還顯示「已連線」，
 // 新訊息就收不到，要回聊天列表再進來才看得到。回到前景時確認連線，聊天室也補抓漏掉的訊息。
@@ -1509,6 +1513,15 @@ async function syncActive() {
   renderMessages({ keep: 'auto' });
   if (!atBottom && add.some((m) => m.senderId !== S.me.id)) R.newBtn?.classList.remove('hidden');
   markRead(id);
+}
+// 送出後幾秒內一定會收到伺服器傳回來的訊息；沒收到代表這條連線只能送、收不到，重連並補抓
+function expectEcho() {
+  const sent = Date.now();
+  setTimeout(() => {
+    if ((S.lastRx || 0) >= sent) return;
+    restartWS();
+    syncActive();
+  }, 4000);
 }
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
