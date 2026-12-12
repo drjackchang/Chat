@@ -1475,9 +1475,10 @@ function lightbox(att) {
   const img = h('img', { src: att.url, alt: att.name, draggable: 'false' });
   const lb = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === lb && !moved) lb.remove(); } },
     img,
-    h('div', { class: 'lb-tools' },
-      h('a', { class: 'icon-btn', href: att.url, download: att.name, title: '下載' }, icon('download')),
-      iconBtn('x', () => lb.remove(), '關閉')));
+    h('div', { class: 'lb-bar' },
+      lbBtn('download', '下載', () => downloadFile(att)),
+      lbBtn('forward', '分享', () => shareFile(att)),
+      lbBtn('x', '關閉', () => lb.remove())));
   let s = 1, tx = 0, ty = 0, moved = false, lastTap = 0, start = null;
   const pts = new Map();
   const box = () => { const t = img.style.transform; img.style.transform = ''; const r = img.getBoundingClientRect(); img.style.transform = t; return r; };
@@ -1501,7 +1502,7 @@ function lightbox(att) {
   const mid = () => { const [a, c] = [...pts.values()]; return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, d: Math.hypot(a.x - c.x, a.y - c.y) }; };
   const begin = () => { start = { s, tx, ty, b: box(), ...(pts.size >= 2 ? mid() : [...pts.values()][0]) }; };
   lb.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.lb-tools')) return;
+    if (e.target.closest('.lb-bar')) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) moved = false;
     lb.setPointerCapture?.(e.pointerId);
@@ -1538,6 +1539,30 @@ function lightbox(att) {
   lb.addEventListener('pointercancel', end);
   lb.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(s * Math.exp(-e.deltaY / 300), e.clientX, e.clientY); clamp(); apply(false); }, { passive: false });
   document.body.append(lb);
+}
+
+function lbBtn(ic, label, fn) {
+  return h('button', { class: 'lb-btn', onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic), h('span', {}, label));
+}
+// 下載：原生 App 存到手機；瀏覽器用 <a download>
+function downloadFile(att) {
+  if (NATIVE) return nativeDownload(att.url, att.name);
+  const a = h('a', { href: att.url, download: att.name || '' });
+  document.body.append(a); a.click(); a.remove();
+}
+// 分享：原生 App 開系統分享選單；瀏覽器能分享檔案就分享檔案，不然分享連結，再不行就複製連結
+async function shareFile(att) {
+  if (NATIVE) return nativeShareFile(att.url, att.name);
+  const url = new URL(att.url, location.href).href;
+  try {
+    if (navigator.canShare) {
+      const blob = await (await fetch(url)).blob();
+      const file = new File([blob], att.name || url.split('/').pop(), { type: blob.type });
+      if (navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] });
+    }
+    if (navigator.share) return await navigator.share({ url });
+    await navigator.clipboard.writeText(url); toast('已複製連結');
+  } catch (e) { if (e?.name !== 'AbortError') toast('無法分享'); }
 }
 
 // ── 通知

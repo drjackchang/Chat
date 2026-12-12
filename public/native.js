@@ -64,28 +64,53 @@ if (NATIVE) {
     P?.removeAllDeliveredNotifications?.().catch?.(() => {});
     if (appReady()) { loadChats().then(() => { renderChatList(); updateBadges(); }).catch(() => {}); if (S.ws?.readyState !== WebSocket.OPEN) connectWS(); }
   });
-  // 下載：WebView 不支援 <a download>。新版 App 直接下載並開系統分享選單（儲存影像、存到檔案、傳給其他 App），
-  // 舊版 App 沒有 LianFiles 外掛時，退回用系統瀏覽器預覽
-  let sharing = false;
+  // 下載：WebView 不支援 <a download>，交給 nativeDownload（存到手機；舊版 App 退回分享選單或系統瀏覽器）
   document.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[download], a[href^="/uploads/"]');
     if (!a) return;
     e.preventDefault();
-    const url = new URL(a.getAttribute('href'), location.href).href;
-    const F = nativePlugin('LianFiles');
-    if (F) {
-      if (sharing) return;
-      sharing = true;
-      const name = a.getAttribute('download') || url.split('/').pop();
-      const slow = setTimeout(() => toast('下載中…'), 400);
-      F.share({ url, name }).catch((err) => toast(err?.message || '下載失敗'))
-        .finally(() => { clearTimeout(slow); sharing = false; });
-      return;
-    }
-    const B = nativePlugin('Browser');
-    if (B) B.open({ url, presentationStyle: 'popover' }).catch(() => {});
-    else window.open(url, '_blank');
+    nativeDownload(a.getAttribute('href'), a.getAttribute('download'));
   }, true);
+}
+
+let fileBusy = false;
+const fileUrl = (href) => new URL(href, location.href).href;
+const fileName = (url, name) => name || decodeURIComponent(url.split('/').pop().split('?')[0]);
+/** 原生 App 的檔案外掛（LianFiles）：busy 期間不重複開 */
+async function withFiles(fn) {
+  const F = nativePlugin('LianFiles');
+  if (!F) return false;
+  if (fileBusy) return true;
+  fileBusy = true;
+  const slow = setTimeout(() => toast('下載中…'), 400);
+  try { await fn(F); } catch (err) { toast(err?.message || '下載失敗'); }
+  finally { clearTimeout(slow); fileBusy = false; }
+  return true;
+}
+/** 下載到手機：Android 存到相簿／下載資料夾，iOS 照片影片存到「照片」；做不到時改開分享選單 */
+async function nativeDownload(href, name) {
+  const url = fileUrl(href), n = fileName(url, name);
+  const done = await withFiles(async (F) => {
+    if (F.save) {
+      try {
+        const r = await F.save({ url, name: n });
+        toast(r?.folder === 'photos' ? '已存到「照片」' : /Pictures|Movies/.test(r?.folder || '') ? '開始下載，完成後在相簿的「Lian」裡' : '開始下載，完成後在「下載」的 Lian 資料夾裡');
+        return;
+      } catch (err) {
+        if (err?.code !== 'UNSUPPORTED') throw err;
+      }
+    }
+    await F.share({ url, name: n });
+  });
+  if (done) return;
+  const B = nativePlugin('Browser');
+  if (B) B.open({ url, presentationStyle: 'popover' }).catch(() => {});
+  else window.open(url, '_blank');
+}
+/** 分享（傳給其他 App） */
+async function nativeShareFile(href, name) {
+  const url = fileUrl(href), n = fileName(url, name);
+  return withFiles((F) => F.share({ url, name: n }));
 }
 
 /** App 圖示上的未讀數 */

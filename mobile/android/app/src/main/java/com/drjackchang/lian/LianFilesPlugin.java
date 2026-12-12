@@ -1,5 +1,6 @@
 package com.drjackchang.lian;
 
+import android.app.DownloadManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -7,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
@@ -29,6 +32,9 @@ import java.util.UUID;
  * 檔案分享外掛（與 iOS 版介面相同）：把聊天裡的照片、影片、檔案下載到 App 暫存區，
  * 再開系統分享選單（存到相簿／雲端硬碟、傳給其他 App）。
  *   share({ url, name }) → 分享選單關閉後 resolve { completed }
+ *   save({ url, name })  → 交給系統的下載管理員存到手機：照片放「Pictures/Lian」、影片放「Movies/Lian」
+ *                          （相簿看得到），其他檔案放「Download/Lian」。開始下載就 resolve { folder }，
+ *                          通知列會顯示進度與完成。Android 9 以下要儲存權限，回 UNSUPPORTED，網頁改用分享。
  * completed：使用者有沒有在選單裡選了某個 App。Android 的分享選單關閉後幾乎都回 RESULT_CANCELED，
  * 所以改用選單的「已選擇目標」回呼（EXTRA_CHOSEN_COMPONENT）來判斷。
  * 暫存檔：接收的 App 可能在選單關閉後才讀檔（例如雲端硬碟上傳），所以不立刻刪，
@@ -122,6 +128,39 @@ public class LianFilesPlugin extends Plugin {
                 }
             });
         }).start();
+    }
+
+    @PluginMethod
+    public void save(PluginCall call) {
+        String raw = call.getString("url");
+        if (raw == null || !(raw.startsWith("https://") || raw.startsWith("http://"))) {
+            call.reject("網址無效");
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            call.reject("這個 Android 版本不支援直接下載", "UNSUPPORTED");
+            return;
+        }
+        String name = safeName(call.getString("name"), raw);
+        String ext = MimeTypeMap.getFileExtensionFromUrl(Uri.encode(name));
+        String mime = ext == null || ext.isEmpty() ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase());
+        String dir = mime != null && mime.startsWith("image/") ? Environment.DIRECTORY_PICTURES
+            : mime != null && mime.startsWith("video/") ? Environment.DIRECTORY_MOVIES
+            : Environment.DIRECTORY_DOWNLOADS;
+        try {
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(raw))
+                .setTitle(name)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(dir, "Lian/" + name);
+            if (mime != null) req.setMimeType(mime);
+            DownloadManager dm = (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
+            dm.enqueue(req);
+            JSObject ret = new JSObject();
+            ret.put("folder", dir + "/Lian");
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("下載失敗");
+        }
     }
 
     @ActivityCallback
