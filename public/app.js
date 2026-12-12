@@ -813,6 +813,10 @@ function renderMain() {
   R.pinBar = h('div');
   R.searchBar = h('div', { class: 'search-bar hidden' });
   R.msgList = h('div', { class: 'messages', onscroll: onMsgScroll });
+  // 停在最底部時，圖片、影片、貼圖載入後內容變高，仍然保持在最新一則
+  const stickOnLoad = () => { if (S.msgStick) R.msgList.scrollTop = R.msgList.scrollHeight; };
+  R.msgList.addEventListener('load', stickOnLoad, true);
+  R.msgList.addEventListener('loadedmetadata', stickOnLoad, true);
   R.msgRO?.disconnect();
   R.msgRO = keepScrollOnResize(R.msgList);
   R.typingInd = h('div', { class: 'typing-ind' });
@@ -904,7 +908,8 @@ function onMsgScroll() {
   const el = R.msgList;
   onDayScroll();
   if (el.scrollTop < 120 && S.hasMore.get(S.active) && !S.loading.has(S.active)) loadMessages(S.active, true);
-  if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) R.newBtn.classList.add('hidden');
+  S.msgStick = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  if (S.msgStick) R.newBtn.classList.add('hidden');
 }
 
 function renderMessages({ keep = 'auto' } = {}) {
@@ -930,6 +935,7 @@ function renderMessages({ keep = 'auto' } = {}) {
   el.replaceChildren(frag);
   if (keep === 'bottom' || (keep === 'auto' && atBottom)) {
     el.scrollTop = el.scrollHeight;
+    S.msgStick = true;
     R.newBtn?.classList.add('hidden');
   } else if (keep === 'prepend') el.scrollTop = el.scrollHeight - prevH + prevTop;
   else el.scrollTop = prevTop;
@@ -967,7 +973,8 @@ function msgEl(m, prev, chat) {
   else if (m.type === 'image') {
     const a = m.attachment;
     const img = h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a) });
-    if (a.w && a.h) img.style.aspectRatio = `${a.w} / ${a.h}`;
+    // 載入前就先佔好圖片的大小，不然圖片載入後把訊息往上推，打開聊天室會停在比較舊的地方
+    if (a.w && a.h) { img.style.aspectRatio = `${a.w} / ${a.h}`; img.style.width = `min(320px, 62vw, ${Math.round(380 * a.w / a.h)}px)`; }
     bubble = h('div', { class: 'bubble media' }, m.replyTo ? quoteEl(m.replyTo) : null, img);
   } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }));
   else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, h('audio', { src: a(m).url, controls: true, preload: 'metadata' }));
