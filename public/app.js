@@ -1568,6 +1568,7 @@ function connectWS() {
       await loadChats().catch(() => {});
       S.msgs.clear();
       renderChatList();
+      refreshPeople();
       if (S.active) { if (S.chats.has(S.active)) await loadMessages(S.active); else closeChat(); }
     }
     S.hadConnected = true;
@@ -1649,12 +1650,17 @@ function expectEcho() {
     syncActive();
   }, 4000);
 }
+// 好友、邀請、圈子重新抓一次：斷線或在背景時對方同意了好友邀請，那個通知會漏掉，
+// 要重開 App 才看得到新好友
+function refreshPeople() {
+  Promise.all([loadFriends(), loadContacts(), loadCircles()]).then(refreshPeopleViews).catch(() => {});
+}
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (!S.token || !S.me) return;
   // 離開超過 10 秒：確認連線；聊天室補抓訊息（連線正常也抓，避免漏）
-  if (Date.now() - hiddenAt > 10000) wsCheck();
+  if (Date.now() - hiddenAt > 10000) { wsCheck(); refreshPeople(); }
   syncActive();
 });
 addEventListener('online', () => { if (S.token && S.me) { wsCheck(); syncActive(); } });
