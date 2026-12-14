@@ -1151,6 +1151,18 @@ function pickFiles(accept, capture) {
 }
 // 手機（觸控）才顯示「拍照」「錄影」，電腦上用不到相機拍攝
 const canCapture = () => NATIVE || matchMedia('(pointer: coarse)').matches;
+// 輸入框旁的相機鈕（像 LINE）：拍完直接傳出。
+// iPhone 的相機本身可以切換照片／影片；Android 一次只能開其中一種，所以先問要拍照還是錄影。
+function openCamera(e) {
+  const android = (typeof ANDROID !== 'undefined' && ANDROID) || /Android/i.test(navigator.userAgent);
+  if (!android) return pickFiles('image/*,video/*', true);
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.top, [
+    menuItem('拍照', 'camera', () => pickFiles('image/*', true)),
+    menuItem('錄影', 'video', () => pickFiles('video/*', true)),
+  ]);
+  if (S.menu) S.menu.style.top = Math.max(8, r.top - S.menu.offsetHeight - 6) + 'px';
+}
 function composerBlocker(chat) {
   if (chat?.type !== 'direct') return null;
   if (chat.peerGone) return h('div', { class: 'composer-blocked' }, '對方已刪除帳號，無法再傳送訊息');
@@ -1179,6 +1191,7 @@ function buildComposer() {
       // 選單開在迴紋針上方，項目多寡不同也不會蓋住按鈕
       if (S.menu) S.menu.style.top = Math.max(8, r.top - S.menu.offsetHeight - 6) + 'px';
     }, '傳送檔案或位置'),
+    R.camBtn = canCapture() ? iconBtn('camera', openCamera, '拍照或錄影', 'cam-btn') : null,
     R.input,
     iconBtn('smile', togglePicker, '表情與貼圖'),
     R.sendBtn, R.fileIn);
@@ -1196,6 +1209,8 @@ function autoGrow() {
 }
 function updateSendBtn() {
   const empty = !R.input.value.trim();
+  // 打字時把相機鈕收起來，輸入框寬一點（像 LINE）
+  R.camBtn?.classList.toggle('hidden', !empty);
   R.sendBtn.replaceChildren(icon(empty && !S.editing ? 'mic' : S.editing ? 'check' : 'send'));
   R.sendBtn.title = t(empty && !S.editing ? '錄製語音' : '送出');
 }
