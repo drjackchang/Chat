@@ -226,3 +226,42 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 .lightbox .lb-btn .icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 50%; background: rgba(255, 255, 255, .16); }
 .lightbox .lb-btn .icon svg { width: 24px; height: 24px; }
 .lightbox .lb-btn:active .icon { background: rgba(255, 255, 255, .3); }
+
+/* ── 相簿（albums.js） */
+.album-row { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scrollbar-width: thin; }
+.album-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; flex: none; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.album-card b { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .92em; }
+.album-card small { color: var(--muted); font-size: .8em; }
+.album-cover { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 12px; background: var(--panel-2); color: var(--muted); }
+.album-cover img, .album-cover video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.album-cover .icon { width: 26px; height: 26px; }
+.album-card.add .album-cover { border: 1.5px dashed var(--border); background: none; color: var(--accent); }
+.album-card:hover .album-cover { filter: brightness(.94); }
+.album-play { position: absolute; right: 6px; bottom: 4px; color: #fff; font-size: 12px; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); pointer-events: none; }
+.album-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; padding: 0 16px 8px; }
+.album-wall .album-card { width: 100%; }
+.album-wall .album-card b { max-width: 100%; }
+.album-wall .album-cover { width: 100%; aspect-ratio: 1; }
+.albums-group { margin-bottom: 10px; }
+.albums-chat { cursor: pointer; padding-left: 16px; padding-right: 16px; }
+.albums-empty { padding: 30px 20px; text-align: center; line-height: 1.6; }
+.album-modal.modal { width: min(760px, 100%); max-height: 92vh; }
+.album-sub { margin: 0 0 10px; color: var(--muted); font-size: .9em; }
+.album-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.album-tools .btn { display: inline-flex; align-items: center; gap: 6px; }
+.album-tools .btn .icon { width: 16px; height: 16px; }
+.album-tools .icon-btn { margin-left: auto; }
+.album-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+.album-cell { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--panel-2); cursor: pointer; -webkit-touch-callout: none; user-select: none; }
+.album-cell img, .album-cell video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.album-empty { grid-column: 1 / -1; padding: 30px 10px; text-align: center; cursor: default; aspect-ratio: auto !important; background: none !important; }
+.album-check { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .25); color: transparent; }
+.album-check .icon { width: 14px; height: 14px; }
+.album-cell.on .album-check { background: var(--accent); color: #fff; }
+.album-cell.on img, .album-cell.on video { opacity: .8; }
+.lightbox .lb-video { max-width: 96vw; max-height: 80vh; border-radius: 6px; background: #000; }
+@media (max-width: 760px) {
+  .album-modal.modal { width: 100%; max-height: none; height: 100%; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  .overlay:has(.album-modal) { padding: 0; }
+  .album-grid { grid-template-columns: repeat(3, 1fr); gap: 3px; }
+}

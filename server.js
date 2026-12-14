@@ -185,6 +185,27 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+-- 相簿：每個聊天室可以有多本相簿；項目存一份附件資料，聊天裡的訊息收回後相簿裡的照片還在
+CREATE TABLE IF NOT EXISTS albums (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_albums_chat ON albums(chat_id);
+CREATE TABLE IF NOT EXISTS album_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,            -- image | video
+  attachment TEXT NOT NULL,
+  url TEXT NOT NULL,
+  message_id INTEGER,
+  added_by INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_album_items ON album_items(album_id, id);
 CREATE TABLE IF NOT EXISTS stickers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -762,6 +783,123 @@ route('GET', '/api/chats/:id/media', ({ user, params }) => {
   return { messages: rows.map(formatMsg) };
 });
 
+// ── 相簿（像 LINE：每個聊天室的成員一起看、一起加照片；聊天室外面的「相簿」頁列出所有聊天室的相簿）
+const ALBUM_MAX_ITEMS = 1000;
+function albumOut(a) {
+  const n = q('SELECT COUNT(*) AS n FROM album_items WHERE album_id = ?').get(a.id).n;
+  const cover = q('SELECT type, attachment FROM album_items WHERE album_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
+  return { id: a.id, chatId: a.chat_id, name: a.name, createdBy: a.created_by, createdAt: a.created_at, updatedAt: a.updated_at,
+    count: n, cover: cover ? { type: cover.type, ...JSON.parse(cover.attachment) } : null };
+}
+const albumItemOut = (r) => ({ id: r.id, albumId: r.album_id, type: r.type, attachment: JSON.parse(r.attachment), messageId: r.message_id, addedBy: r.added_by, createdAt: r.created_at });
+function getAlbum(user, id) {
+  const a = q('SELECT * FROM albums WHERE id = ?').get(Number(id));
+  if (!a || !isMember(user.id, a.chat_id)) fail(404, '找不到相簿');
+  return a;
+}
+const albumName = (v) => {
+  const name = filterText(String(v || '').replace(/[\r\n]+/g, ' ').trim()).slice(0, 40);
+  if (!name) fail(400, '請輸入相簿名稱');
+  return name;
+};
+// 要加進相簿的東西：聊天室裡的照片／影片訊息，或剛上傳的檔案
+function albumEntries(chatId, body) {
+  const out = [];
+  for (const mid of (Array.isArray(body.messageIds) ? body.messageIds : []).slice(0, 100)) {
+    const m = q("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND deleted = 0 AND type IN ('image', 'video')").get(Number(mid), chatId);
+    if (m && m.attachment) out.push({ type: m.type, att: JSON.parse(m.attachment), messageId: m.id });
+  }
+  for (const raw of (Array.isArray(body.attachments) ? body.attachments : []).slice(0, 100)) {
+    const att = cleanAttachment(raw);
+    if (!att) continue;
+    const type = raw.type === 'video' || /^video\//.test(att.mime) ? 'video' : 'image';
+    if (type === 'image' && att.mime && !/^image\//.test(att.mime)) continue;
+    out.push({ type, att, messageId: null });
+  }
+  return out;
+}
+function addAlbumItems(a, uid, entries) {
+  const have = new Set(q('SELECT url FROM album_items WHERE album_id = ?').all(a.id).map((r) => r.url));
+  const room = ALBUM_MAX_ITEMS - have.size;
+  const add = entries.filter((e) => !have.has(e.att.url) && have.add(e.att.url)).slice(0, Math.max(0, room));
+  const t = now();
+  const st = q('INSERT INTO album_items (album_id, type, attachment, url, message_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (const e of add) st.run(a.id, e.type, JSON.stringify(e.att), e.att.url, e.messageId, uid, t);
+  if (add.length) q('UPDATE albums SET updated_at = ? WHERE id = ?').run(t, a.id);
+  return add.length;
+}
+function albumChanged(chatId, albumId) { broadcastChat(chatId, { type: 'albums', chatId, albumId }); }
+function albumNote(chatId, user, text) { postMessage(chatId, null, 'system', `${user.display_name} ${text}`); }
+const albumCount = (n, items) => {
+  const v = items.filter((e) => e.type === 'video').length;
+  return v === n ? `${n} 部影片` : v ? `${n} 張照片和影片` : `${n} 張照片`;
+};
+
+route('GET', '/api/albums', ({ user }) => {
+  const rows = q(`SELECT a.* FROM albums a JOIN chat_members m ON m.chat_id = a.chat_id AND m.user_id = ?
+                  ORDER BY a.updated_at DESC`).all(user.id);
+  return { albums: rows.map(albumOut) };
+});
+route('GET', '/api/chats/:id/albums', ({ user, params }) => {
+  const chatId = requireMember(user.id, params.id);
+  return { albums: q('SELECT * FROM albums WHERE chat_id = ? ORDER BY updated_at DESC').all(chatId).map(albumOut) };
+});
+route('POST', '/api/chats/:id/albums', ({ user, params, body }) => {
+  const chatId = requireMember(user.id, params.id);
+  const name = albumName(body.name);
+  if (q('SELECT COUNT(*) AS n FROM albums WHERE chat_id = ?').get(chatId).n >= 200) fail(400, '這個聊天室的相簿已達 200 本上限');
+  const t = now();
+  const id = Number(q('INSERT INTO albums (chat_id, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(chatId, name, user.id, t, t).lastInsertRowid);
+  const a = q('SELECT * FROM albums WHERE id = ?').get(id);
+  const entries = albumEntries(chatId, body);
+  const n = addAlbumItems(a, user.id, entries);
+  albumNote(chatId, user, n ? `建立了相簿「${name}」，加入 ${albumCount(n, entries)}` : `建立了相簿「${name}」`);
+  albumChanged(chatId, id);
+  return { album: albumOut(q('SELECT * FROM albums WHERE id = ?').get(id)) };
+});
+route('GET', '/api/albums/:id', ({ user, params }) => {
+  const a = getAlbum(user, params.id);
+  return { album: albumOut(a), items: q('SELECT * FROM album_items WHERE album_id = ? ORDER BY id DESC').all(a.id).map(albumItemOut) };
+});
+route('PATCH', '/api/albums/:id', ({ user, params, body }) => {
+  const a = getAlbum(user, params.id);
+  const name = albumName(body.name);
+  q('UPDATE albums SET name = ?, updated_at = ? WHERE id = ?').run(name, now(), a.id);
+  albumChanged(a.chat_id, a.id);
+  return { album: albumOut(q('SELECT * FROM albums WHERE id = ?').get(a.id)) };
+});
+route('DELETE', '/api/albums/:id', ({ user, params }) => {
+  const a = getAlbum(user, params.id);
+  if (a.created_by !== user.id && !isAdmin(user)) fail(403, '只有建立相簿的人可以刪除相簿');
+  const urls = q('SELECT url FROM album_items WHERE album_id = ?').all(a.id).map((r) => r.url);
+  q('DELETE FROM albums WHERE id = ?').run(a.id);
+  unlinkUploads(urls);
+  albumNote(a.chat_id, user, `刪除了相簿「${a.name}」`);
+  albumChanged(a.chat_id, a.id);
+  return { ok: true };
+});
+route('POST', '/api/albums/:id/items', ({ user, params, body }) => {
+  const a = getAlbum(user, params.id);
+  const entries = albumEntries(a.chat_id, body);
+  if (!entries.length) fail(400, '沒有可以加入的照片或影片');
+  const n = addAlbumItems(a, user.id, entries);
+  if (!n) fail(400, q('SELECT COUNT(*) AS n FROM album_items WHERE album_id = ?').get(a.id).n >= ALBUM_MAX_ITEMS ? `相簿最多 ${ALBUM_MAX_ITEMS} 張` : '這些都已經在相簿裡了');
+  albumNote(a.chat_id, user, `在相簿「${a.name}」新增了 ${albumCount(n, entries)}`);
+  albumChanged(a.chat_id, a.id);
+  return { added: n, album: albumOut(q('SELECT * FROM albums WHERE id = ?').get(a.id)) };
+});
+route('DELETE', '/api/albums/:id/items/:itemId', ({ user, params }) => {
+  const a = getAlbum(user, params.id);
+  const it = q('SELECT * FROM album_items WHERE id = ? AND album_id = ?').get(Number(params.itemId), a.id);
+  if (!it) fail(404, '找不到這張照片');
+  if (it.added_by !== user.id && a.created_by !== user.id && !isAdmin(user)) fail(403, '只有加入的人或相簿建立者可以移除');
+  q('DELETE FROM album_items WHERE id = ?').run(it.id);
+  q('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), a.id);
+  unlinkUploads([it.url]);
+  albumChanged(a.chat_id, a.id);
+  return { ok: true };
+});
+
 route('GET', '/api/search', ({ user, query }) => {
   const term = String(query.get('q') || '').trim();
   if (term.length < 1) return { results: [] };
@@ -947,7 +1085,7 @@ function unlinkUploads(urls) {
     if (!url || !UPLOAD_RE.test(url)) continue;
     const used = q(`SELECT 1 FROM messages WHERE attachment LIKE ? AND deleted = 0
                     UNION SELECT 1 FROM users WHERE avatar = ? UNION SELECT 1 FROM chats WHERE avatar = ?
-                    UNION SELECT 1 FROM stickers WHERE url = ? LIMIT 1`).get(`%"${url}"%`, url, url, url);
+                    UNION SELECT 1 FROM stickers WHERE url = ? UNION SELECT 1 FROM album_items WHERE url = ? LIMIT 1`).get(`%"${url}"%`, url, url, url, url);
     if (used) continue;
     fs.rm(path.join(UPLOAD_DIR, path.basename(url)), { force: true }, () => {});
   }
@@ -1100,7 +1238,11 @@ route('DELETE', '/api/admin/messages/:id', ({ user, params }) => {
   const files = attachmentUrls(m.attachment ? [m] : []);
   q("UPDATE messages SET deleted = 2, text = '', attachment = NULL WHERE id = ?").run(m.id);
   q('DELETE FROM reactions WHERE message_id = ?').run(m.id);
+  // 管理員移除的照片也要從相簿拿掉
+  const inAlbums = q('SELECT DISTINCT album_id FROM album_items WHERE message_id = ?').all(m.id);
+  q('DELETE FROM album_items WHERE message_id = ?').run(m.id);
   unlinkUploads(files);
+  for (const r of inAlbums) albumChanged(m.chat_id, r.album_id);
   broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
   const c = q('SELECT pinned_message_id FROM chats WHERE id = ?').get(m.chat_id);
   if (c?.pinned_message_id === m.id) { q('UPDATE chats SET pinned_message_id = NULL WHERE id = ?').run(m.chat_id); pushChatToMembers(m.chat_id); }

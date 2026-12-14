@@ -27,6 +27,8 @@ const ICONS = {
   video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
   videoOff: '<path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/>',
   micOff: '<line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  album: '<rect x="7" y="7" width="14" height="14" rx="2.5"/><path d="M17 3H5.5A2.5 2.5 0 0 0 3 5.5V17"/><circle cx="12" cy="12" r="1.4"/><polyline points="21 17 17.5 13.5 10 21"/>',
   camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
@@ -386,6 +388,7 @@ function renderShell() {
   R.railBtns = {
     chats: h('button', { class: 'rail-btn', title: '聊天', onclick: () => setView('chats') }, icon('chat'), R.chatsBadge, h('em', {}, '聊天')),
     people: h('button', { class: 'rail-btn', title: '人脈', onclick: () => setView('people') }, icon('network'), R.peopleBadge, h('em', {}, '人脈')),
+    albums: h('button', { class: 'rail-btn', title: '相簿', onclick: () => setView('albums') }, icon('album'), h('em', {}, '相簿')),
     settings: h('button', { class: 'rail-btn', title: '設定', onclick: () => setView('settings') }, icon('settings'), h('em', {}, '設定')),
   };
   R.themeBtn = h('button', { class: 'rail-btn theme-btn', title: '切換深色/淺色', onclick: () => {
@@ -396,7 +399,7 @@ function renderShell() {
   R.railCircles = h('div', { class: 'rail-circles' });
   R.rail = h('nav', { class: 'rail' },
     h('div', { class: 'rail-logo', title: 'Lian' }, h('img', { src: '/icon-192.png', alt: '' })),
-    R.railBtns.chats, R.railBtns.people,
+    R.railBtns.chats, R.railBtns.people, R.railBtns.albums,
     h('div', { class: 'rail-sep' }), R.railCircles,
     h('div', { class: 'spacer' }), R.conn, R.styleBtn, R.themeBtn, R.railBtns.settings, R.railMe);
   R.side = h('aside', { class: 'side island' });
@@ -467,6 +470,8 @@ function renderSide() {
     renderChatList();
   } else if (S.view === 'people') {
     renderPeople();
+  } else if (S.view === 'albums') {
+    renderAlbumsSide();
   } else {
     renderSettings();
   }
@@ -995,7 +1000,7 @@ function msgEl(m, prev, chat) {
   else if (m.type === 'sticker') bubble = h('div', { class: 'bubble sticker' }, m.text);
   else if (m.type === 'image') {
     const a = m.attachment;
-    const img = mediaNode(m, () => sized(h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a) }), a));
+    const img = mediaNode(m, () => sized(h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a, m) }), a));
     bubble = h('div', { class: 'bubble media' }, m.replyTo ? quoteEl(m.replyTo) : null, img);
   } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, mediaNode(m, () => sized(h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }), a(m))));
   else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, mediaNode(m, () => h('audio', { src: a(m).url, controls: true, preload: 'metadata' })));
@@ -1094,6 +1099,7 @@ function messageMenu(m, x, y) {
     m.type !== 'call' ? menuItem('轉傳', 'forward', () => forwardModal(m)) : null,
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
     m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
+    m.type === 'image' || m.type === 'video' ? menuItem('存到相簿', 'album', () => saveMessageToAlbum(m)) : null,
     m.type === 'image' ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
     m.attachment ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
     mine && m.type === 'text' ? menuItem('編輯', 'edit', () => startEdit(m)) : null,
@@ -1413,6 +1419,7 @@ async function renderInfo() {
       chat.members.map((m) => { const u = userOf(m.id); return h('div', { class: 'chat-item', onclick: () => u.id !== S.me.id && profileModal(u) },
         avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? t('（你）') : '')), h('div', { class: 'sub' }, presenceText(u)))); }),
     ] : null,
+    h('div', { class: 'section-title' }, '相簿'), chatAlbumsSection(chat),
     h('div', { class: 'section-title' }, '照片・影片'), media,
     h('div', { class: 'section-title' }, '檔案・語音'), files,
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
@@ -1425,7 +1432,7 @@ async function renderInfo() {
     const vis = messages.filter((m) => m.type === 'image' || m.type === 'video');
     const oth = messages.filter((m) => m.type === 'file' || m.type === 'audio');
     media.replaceChildren(...(vis.length ? vis.map((m) => m.type === 'image'
-      ? h('div', { onclick: () => lightbox(m.attachment) }, h('img', { src: m.attachment.url, loading: 'lazy', alt: '' }))
+      ? h('div', { onclick: () => lightbox(m.attachment, m) }, h('img', { src: m.attachment.url, loading: 'lazy', alt: '' }))
       : h('div', { onclick: () => jumpTo(m.id) }, h('video', { src: m.attachment.url, preload: 'metadata', muted: true }))) : []));
     if (!vis.length) media.replaceWith(h('div', { class: 'empty', style: { padding: '10px' } }, '尚無照片或影片'));
     files.replaceChildren(...(oth.length ? oth.map((m) => h('a', { class: 'file-row', href: m.attachment.url, download: m.attachment.name },
@@ -1481,12 +1488,14 @@ function confirmBox(text) {
   });
 }
 // 看大圖：兩指縮放、放大後拖曳移動、點兩下放大／還原、電腦用滾輪縮放；點旁邊空白處或 ✕ 關閉
-function lightbox(att) {
+// msg：從聊天訊息打開時傳入，可以「存到相簿」
+function lightbox(att, msg) {
   const img = h('img', { src: att.url, alt: att.name, draggable: 'false' });
   const lb = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === lb && !moved) lb.remove(); } },
     img,
     h('div', { class: 'lb-bar' },
       lbBtn('download', '下載', () => downloadFile(att)),
+      msg?.id && msg.chatId ? lbBtn('album', '存到相簿', () => { lb.remove(); saveMessageToAlbum(msg); }) : null,
       lbBtn('forward', '分享', () => shareFile(att)),
       lbBtn('x', '關閉', () => lb.remove())));
   let s = 1, tx = 0, ty = 0, moved = false, lastTap = 0, start = null;
@@ -1793,6 +1802,7 @@ async function onEvent(ev) {
     }
     case 'pong': S.lastPong = Date.now(); S.pongSeen = true; break;
     case 'error': toast(ev.message); break;
+    case 'albums': refreshAlbumViews(ev.chatId, ev.albumId); break;
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});
       if (ev.request) { cacheUser(ev.request); toast(t(`${ev.request.displayName} 想加你為好友`)); ping(); }
