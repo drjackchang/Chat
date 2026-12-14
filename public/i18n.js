@@ -95,7 +95,7 @@ const EN = {
   '以管理員身分移除這則訊息？所有人都會看到「此訊息已被管理員移除」。': 'Remove this message as an admin? Everyone will see “This message was removed by an admin”.',
   '已移除': 'Removed', '已轉傳到「{0}」': 'Forwarded to “{0}”', '轉傳到…': 'Forward to…', '編輯訊息': 'Edit message', '回覆 {0}': 'Replying to {0}',
   '對方已刪除帳號，無法再傳送訊息': 'This account was deleted. You can no longer send messages.', '你已封鎖這位使用者': 'You blocked this user',
-  '已解除封鎖': 'Unblocked', '解除封鎖': 'Unblock', '輸入訊息': 'Message', '照片、影片或檔案': 'Photo, video or file', '分享位置': 'Share location',
+  '已解除封鎖': 'Unblocked', '解除封鎖': 'Unblock', '輸入訊息': 'Message', '照片、影片或檔案': 'Photo, video or file', '分享位置': 'Share location', '拍照': 'Take photo', '錄影': 'Record video', '相簿': 'Photos & videos', '檔案': 'File',
   '傳送檔案或位置': 'Send a file or location', '表情與貼圖': 'Emoji & stickers', '錄製語音': 'Record voice', '表情符號': 'Emoji',
   '「{0}」超過 {1}MB 上限': '“{0}” is over the {1} MB limit', '上傳中 {0}…': 'Uploading {0}…', '上傳中 {0}… {1}%': 'Uploading {0}… {1}%',
   '瀏覽器不支援錄音（需 HTTPS）': 'This browser can’t record audio (HTTPS required)', '無法使用麥克風': 'Can’t use the microphone',

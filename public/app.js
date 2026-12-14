@@ -27,6 +27,7 @@ const ICONS = {
   video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
   videoOff: '<path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/>',
   micOff: '<line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
@@ -1134,11 +1135,16 @@ function renderReplyBar() {
 }
 
 // ── 輸入區
-// 照片、影片只開相簿（Android App 會改用系統的相片挑選器），其他檔案開檔案管理
-function pickFiles(accept) {
+// 照片、影片只開相簿（Android App 會改用系統的相片挑選器），其他檔案開檔案管理。
+// capture：直接開相機拍照或錄影（手機上有效；電腦瀏覽器會忽略，改開選檔）
+function pickFiles(accept, capture) {
   if (accept) R.fileIn.setAttribute('accept', accept); else R.fileIn.removeAttribute('accept');
+  if (capture) R.fileIn.setAttribute('capture', 'environment'); else R.fileIn.removeAttribute('capture');
+  R.fileIn.multiple = !capture;
   R.fileIn.click();
 }
+// 手機（觸控）才顯示「拍照」「錄影」，電腦上用不到相機拍攝
+const canCapture = () => NATIVE || matchMedia('(pointer: coarse)').matches;
 function composerBlocker(chat) {
   if (chat?.type !== 'direct') return null;
   if (chat.peerGone) return h('div', { class: 'composer-blocked' }, '對方已刪除帳號，無法再傳送訊息');
@@ -1157,11 +1163,15 @@ function buildComposer() {
   R.row = h('div', { class: 'composer-row' },
     iconBtn('clip', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
-      showMenu(r.left, r.top - 140, [
-        menuItem('照片、影片', 'image', () => pickFiles('image/*,video/*')),
+      showMenu(r.left, r.top, [
+        canCapture() ? menuItem('拍照', 'camera', () => pickFiles('image/*', true)) : null,
+        canCapture() ? menuItem('錄影', 'video', () => pickFiles('video/*', true)) : null,
+        menuItem('相簿', 'image', () => pickFiles('image/*,video/*')),
         menuItem('檔案', 'file', () => pickFiles('')),
         menuItem('分享位置', 'mapPin', () => shareLocation()),
       ]);
+      // 選單開在迴紋針上方，項目多寡不同也不會蓋住按鈕
+      if (S.menu) S.menu.style.top = Math.max(8, r.top - S.menu.offsetHeight - 6) + 'px';
     }, '傳送檔案或位置'),
     R.input,
     iconBtn('smile', togglePicker, '表情與貼圖'),
