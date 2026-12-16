@@ -223,6 +223,9 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
   if (!cols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at INTEGER');
   if (!cols.has('lang')) db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'zh'");
+  // 「我的 QR code」：掃了就直接成為好友，所以 token 要夠長、可以重設（重設後舊的 QR code 失效）
+  if (!cols.has('qr_token')) db.exec('ALTER TABLE users ADD COLUMN qr_token TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_qr_token ON users(qr_token)');
   // Android App 有原生來電畫面（全螢幕、響鈴、接聽／拒接）的版本：來電改送 data 推播給它自己顯示
   const fcmCols = new Set(db.prepare('PRAGMA table_info(fcm_tokens)').all().map((c) => c.name));
   if (!fcmCols.has('call_ui')) db.exec('ALTER TABLE fcm_tokens ADD COLUMN call_ui INTEGER NOT NULL DEFAULT 0');
@@ -638,6 +641,46 @@ route('POST', '/api/friends', ({ user, body }) => {
   }
   sendToUser(user.id, { type: 'friends' });
   return { status: 'outgoing', friend: publicUser(target) };
+});
+// ── QR code 加好友：掃描對方「我的 QR code」就直接成為好友，不必等對方同意
+// （對方當面出示 QR code 就等於同意了；用 ID 搜尋加好友仍然要對方按同意）
+const newQrToken = () => crypto.randomBytes(18).toString('base64url');
+function qrTokenOf(user) {
+  if (user.qr_token) return user.qr_token;
+  const token = newQrToken();
+  q('UPDATE users SET qr_token = ? WHERE id = ?').run(token, user.id);
+  return token;
+}
+route('GET', '/api/me/qr', ({ user }) => ({ token: qrTokenOf(user) }));
+route('POST', '/api/me/qr/reset', ({ user }) => {
+  const token = newQrToken();
+  q('UPDATE users SET qr_token = ? WHERE id = ?').run(token, user.id);
+  return { token };
+});
+const qrTries = new Map(); // uid → 最近 10 分鐘的掃描時間，防止亂猜 token
+function pushQrFriend(from, toId) {
+  try {
+    const en = isEn(toId);
+    const payload = { title: from.display_name, body: en ? 'added you as a friend with your QR code' : '掃描你的 QR code，和你成為好友了', icon: from.avatar || '/icon-192.png', tag: 'friend-' + from.id, badge: unreadTotal(toId) };
+    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(toId)) sendPush(sub, payload).catch(() => {});
+    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(toId)) sendApns(dev, payload).catch(() => {});
+    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(toId)) sendFcm(dev, payload).catch(() => {});
+  } catch (e) { console.error(e); }
+}
+route('POST', '/api/friends/qr', ({ user, body }) => {
+  const token = String(body.token || '').trim();
+  const t = now(), tries = (qrTries.get(user.id) || []).filter((x) => x > t - 600e3);
+  if (tries.length >= 30) fail(429, '掃描太多次了，請稍後再試');
+  tries.push(t); qrTries.set(user.id, tries);
+  const target = /^[\w-]{16,64}$/.test(token) ? q('SELECT * FROM users WHERE qr_token = ?').get(token) : null;
+  if (!target || target.banned) fail(404, '這個 QR code 已失效，請對方重新出示');
+  if (target.id === user.id) fail(400, '這是你自己的 QR code');
+  if (areFriends(user.id, target.id)) return { status: 'already', friend: publicUser(target) };
+  if (blockedEither(user.id, target.id)) fail(403, '無法加這位使用者為好友');
+  makeFriends(user.id, target.id);
+  sendToUser(target.id, { type: 'friends', qrAdded: publicUser(user) });
+  pushQrFriend(user, target.id);
+  return { status: 'friends', friend: publicUser(target) };
 });
 route('POST', '/api/friends/requests/:id/accept', ({ user, params }) => {
   const from = getUser(params.id);

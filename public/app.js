@@ -60,6 +60,8 @@ const ICONS = {
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 20h4v-3"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/>',
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
   palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.6-.75 1.6-1.69 0-.43-.17-.84-.44-1.15-.27-.31-.44-.71-.44-1.15 0-.93.75-1.69 1.69-1.69H16c3.31 0 6-2.69 6-6 0-4.96-4.5-8.32-10-8.32z"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
@@ -286,6 +288,7 @@ async function startApp() {
   renderSide();
   connectWS();
   openChatFromUrl();
+  openQrFromUrl();
   openPendingNativeChat();
   syncPush();
 }
@@ -435,7 +438,7 @@ function renderWelcome() {
     h('div', { class: 'tiles' },
       tile('network', '人脈網絡', '從圈子、專案、交友圈找人', () => { setView('people'); openNetwork(); }),
       tile('group', '建立圈子', '把人分進不同的生活圈', () => circleEditor()),
-      tile('userPlus', '加好友', '用 ID 搜尋新朋友', findPeopleModal),
+      tile('userPlus', '加好友', '掃 QR code 或用 ID 搜尋', findPeopleModal),
       tile('edit', '我的筆記', '只有你看得到的空間', openNote)),
     h('p', { class: 'tip' }, '小技巧：拖曳檔案即可傳送・Ctrl+V 貼上圖片・雙擊訊息按愛心'))));
 }
@@ -1821,6 +1824,7 @@ async function onEvent(ev) {
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});
       if (ev.request) { cacheUser(ev.request); toast(t(`${ev.request.displayName} 想加你為好友`)); ping(); }
+      if (ev.qrAdded) { cacheUser(ev.qrAdded); toast(t(`${ev.qrAdded.displayName} 掃描你的 QR code，成為好友了`)); ping(); }
       break;
     }
     case 'me': {

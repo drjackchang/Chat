@@ -403,7 +403,10 @@ function findPeopleModal() {
           : friendButton(u, () => input.dispatchEvent(new Event('input'))))) : [h('div', { class: 'empty' }, '找不到使用者')]));
     }, 250);
   } });
-  modal('加好友', [input, results]);
+  const qrRow = h('div', { class: 'qr-row' },
+    h('button', { class: 'btn', onclick: () => { closeAllModals(); scanQrModal(); } }, icon('scan'), t('掃描 QR code')),
+    h('button', { class: 'btn', onclick: () => { closeAllModals(); myQrModal(); } }, icon('qr'), t('我的 QR code')));
+  modal('加好友', [qrRow, h('small', { class: 'qr-sub' }, '掃描 QR code 直接成為好友；用 ID 搜尋要等對方同意'), input, results]);
   input.focus();
 }
 
