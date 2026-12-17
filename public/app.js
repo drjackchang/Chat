@@ -1076,11 +1076,23 @@ function showMenu(x, y, content) {
   closeMenu();
   const m = h('div', { class: 'menu' }, content);
   document.body.append(m);
+  // 手機上要避開狀態列和底部的手勢列／導覽鍵：Android App 的 WebView 常常回報 0 的安全區，
+  // 所以觸控螢幕底部至少留 80px，選單最下面的「收回」「刪除」才按得到
+  const ins = safeInsets(), touch = matchMedia('(pointer: coarse)').matches;
+  const top = Math.max(8, ins.top + 8), bottom = Math.max(touch ? 80 : 8, ins.bottom + 16);
+  m.style.maxHeight = Math.max(160, innerHeight - top - bottom) + 'px';
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
-  m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  m.style.top = Math.max(top, Math.min(y, innerHeight - r.height - bottom)) + 'px';
   S.menu = m;
   setTimeout(() => document.addEventListener('pointerdown', onDocDown), 0);
+}
+function safeInsets() {
+  const p = h('div', { style: { position: 'fixed', visibility: 'hidden', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' } });
+  document.body.append(p);
+  const cs = getComputedStyle(p), r = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+  p.remove();
+  return r;
 }
 function onDocDown(e) { if (S.menu && !S.menu.contains(e.target)) closeMenu(); }
 function closeMenu() { S.menu?.remove(); S.menu = null; document.removeEventListener('pointerdown', onDocDown); }
