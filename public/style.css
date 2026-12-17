@@ -615,6 +615,7 @@ mark { background: color-mix(in srgb, #ffcf33 50%, transparent); color: inherit;
     background: linear-gradient(var(--sheet) 0 env(safe-area-inset-top), var(--bg) 0); }
   .shell.in-chat .side, .shell.in-chat .rail { display: none; }
   .back-btn, .only-mobile { display: inline-flex; }
+  .close-chat-btn { display: none; }
   .back-btn { color: var(--accent); }
   .chat-head { padding-left: 4px; }
   .messages { padding: 10px 12px 8px; }

@@ -95,8 +95,8 @@ const THEMES = [
 // 介面風格：三份獨立的樣式表，切換時直接換掉（theme-boot.js 在載入時先套用，避免閃一下）
 const STYLES = [
   { id: 'clean', name: '清爽', css: '/style.css?v=27', bg: ['#ffffff', '#16191e'] },
-  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=29', bg: ['#f6f4fb', '#07080d'] },
-  { id: 'paper', name: '紙本', css: '/theme-paper.css?v=27', bg: ['#f4efe4', '#171614'] },
+  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=30', bg: ['#f6f4fb', '#07080d'] },
+  { id: 'paper', name: '紙本', css: '/theme-paper.css?v=28', bg: ['#f4efe4', '#171614'] },
 ];
 const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
 function cycleStyle() {
@@ -759,6 +759,12 @@ function closeChat() {
   if (S.view === 'people') showNetworkInMain(); else renderWelcome();
   renderChatList();
 }
+// 關閉聊天（像 LINE）：離開這個聊天室，對方再傳訊息也不會被自動標成已讀
+function leaveChat() {
+  if (!S.active) return;
+  closeChat();
+  toast('已關閉聊天，新訊息不會自動已讀');
+}
 async function loadMessages(chatId, older = false) {
   if (S.loading.has(chatId)) return;
   S.loading.add(chatId);
@@ -841,7 +847,8 @@ function renderMain() {
     chat?.type === 'direct' && !chat.peerGone ? iconBtn('phone', () => startCall(chat.id, false), '語音通話', 'call-head-btn') : null,
     chat?.type === 'direct' && !chat.peerGone ? iconBtn('video', () => startCall(chat.id, true), '視訊通話', 'call-head-btn') : null,
     iconBtn('search', toggleSearch, '搜尋訊息'),
-    iconBtn('info', toggleInfo, '聊天室資訊'));
+    iconBtn('info', toggleInfo, '聊天室資訊'),
+    iconBtn('x', () => leaveChat(), '關閉聊天（新訊息不會自動已讀）', 'close-chat-btn'));
   R.main.replaceChildren(head, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.composer);
   // 拖放上傳
   let dragDepth = 0; let hint = null;
@@ -1096,7 +1103,13 @@ function safeInsets() {
 }
 function onDocDown(e) { if (S.menu && !S.menu.contains(e.target)) closeMenu(); }
 function closeMenu() { S.menu?.remove(); S.menu = null; document.removeEventListener('pointerdown', onDocDown); }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(); $('.lightbox')?.remove(); } });
+// Esc 跟 Android 返回鍵一樣一層一層關：選單、圖片、對話框、表情、搜尋、資訊欄，最後是關閉聊天
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+  if (R.searchBar && e.target?.closest?.('.search-bar')) return; // 搜尋框自己處理 Esc
+  const wasActive = S.active;
+  if (handleBack() && wasActive && !S.active) toast('已關閉聊天，新訊息不會自動已讀');
+});
 
 function quickReact(m, e) {
   const r = e.currentTarget.getBoundingClientRect();
