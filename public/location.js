@@ -67,9 +67,8 @@ async function shareLocation() {
     { label: '取消' },
     { label: '傳送位置', primary: true, onClick: () => {
       if (!pos) { toast('還沒取得位置'); return false; }
-      if (!wsReady()) return false;
       const text = JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, label: labelIn.value.trim() });
-      wsSend({ type: 'send', chatId, msgType: 'location', text, replyTo: S.replyTo?.id });
+      queueSend({ chatId, msgType: 'location', text, replyTo: S.replyTo?.id });
       S.replyTo = null; renderReplyBar();
     } },
   ], null, 'loc-modal');

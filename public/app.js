@@ -945,6 +945,7 @@ function renderMessages({ keep = 'auto' } = {}) {
       frag.append(msgEl(m, prev, chat));
       prev = m;
     }
+    frag.append(...pendingEls(chat.id));
   }
   el.replaceChildren(frag);
   for (const k of R.media?.keys() || []) if (!R.mediaUsed.has(k)) R.media.delete(k);
@@ -1238,9 +1239,8 @@ function onSendClick() { if (!R.input.value.trim() && !S.editing) startRecording
 function sendText() {
   const text = R.input.value.replace(/\s+$/, '');
   if (!text.trim()) return;
-  if (!wsReady()) return;
-  if (S.editing) wsSend({ type: 'edit', messageId: S.editing.id, text });
-  else wsSend({ type: 'send', chatId: S.active, msgType: 'text', text, replyTo: S.replyTo?.id });
+  if (S.editing) { if (!wsReady()) return; wsSend({ type: 'edit', messageId: S.editing.id, text }); }
+  else queueSend({ chatId: S.active, msgType: 'text', text, replyTo: S.replyTo?.id });
   if (!S.editing) setDraft(S.active, '');
   R.input.value = S.editing ? getDraft(S.active) : ''; S.replyTo = null; S.editing = null;
   autoGrow(); updateSendBtn(); renderReplyBar(); lastTyping = 0;
@@ -1263,7 +1263,56 @@ function setDraft(chatId, text) {
 }
 function wsReady() {
   if (S.ws?.readyState === WebSocket.OPEN) return true;
+  wsKick();
   toast('連線中斷，正在重新連線…'); return false;
+}
+
+// ── 待送訊息：斷線時先排隊、顯示「傳送中」，連上就送出；伺服器用 cid 擋重複
+function outboxKey() { return 'lian-outbox-' + (S.me?.id || ''); }
+function outbox() {
+  if (S.outbox?.key === outboxKey()) return S.outbox.list;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(outboxKey()) || '[]') || []; } catch { /* ignore */ }
+  // 放太久（例如一天前關掉 App）的就不送了
+  list = list.filter((x) => Date.now() - x.at < 24 * 3600e3);
+  S.outbox = { key: outboxKey(), list };
+  return list;
+}
+function saveOutbox() { try { localStorage.setItem(outboxKey(), JSON.stringify(outbox())); } catch { /* ignore */ } }
+function newCid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+function queueSend(payload) {
+  if (!payload.chatId) return false;
+  const item = { cid: newCid(), at: Date.now(), payload };
+  outbox().push(item); saveOutbox();
+  if (S.active === payload.chatId) renderMessages({ keep: 'bottom' });
+  if (S.ws?.readyState === WebSocket.OPEN) sendQueued(item); else wsKick();
+  return true;
+}
+function sendQueued(item) {
+  item.tries = (item.tries || 0) + 1;
+  wsSend({ type: 'send', ...item.payload, cid: item.cid });
+}
+function flushOutbox() { for (const item of outbox()) sendQueued(item); }
+function outboxDone(cid) {
+  const list = outbox(), i = list.findIndex((x) => x.cid === cid);
+  if (i < 0) return null;
+  const [item] = list.splice(i, 1); saveOutbox();
+  return item;
+}
+function pendingEls(chatId) {
+  return outbox().filter((x) => x.payload.chatId === chatId).map((x) => {
+    const p = x.payload, att = p.attachment;
+    let bubble;
+    if (p.msgType === 'image' && att?.url) bubble = h('div', { class: 'bubble media' }, sized(h('img', { src: att.url, alt: att.name || '' }), att));
+    else if (p.msgType === 'sticker' && att?.url) bubble = h('div', { class: 'bubble sticker custom' }, h('img', { src: att.url, alt: '貼圖', width: 160, height: 160 }));
+    else if (p.msgType === 'sticker') bubble = h('div', { class: 'bubble sticker' }, p.text);
+    else if (p.msgType === 'text') bubble = h('div', { class: 'bubble' }, linkify(p.text));
+    else bubble = h('div', { class: 'bubble' }, ({ video: '[影片]', audio: '[語音訊息]', file: `[檔案] ${att?.name || ''}`, location: '[位置]' }[p.msgType] || ''));
+    const cancel = h('button', { class: 'pending-cancel', title: '取消傳送', onclick: () => { outboxDone(x.cid); renderMessages(); } }, '取消');
+    return h('div', { class: 'msg mine pending', 'data-cid': x.cid },
+      h('div', { class: 'body' }, h('div', { class: 'line' }, bubble,
+        h('div', { class: 'meta' }, h('span', { class: 'read sent' }, '傳送中…'), cancel))));
+  });
 }
 
 function togglePicker() {
@@ -1344,7 +1393,7 @@ async function sendFiles(files) {
       } else if (file.type.startsWith('video/')) { type = 'video'; extra = await videoDims(file); }
       else if (file.type.startsWith('audio/')) type = 'audio';
       const att = await uploadXHR(file, (p) => { t.textContent = window.t(`上傳中 ${file.name}… ${Math.round(p * 100)}%`); });
-      if (wsReady()) wsSend({ type: 'send', chatId, msgType: type, attachment: { ...att, ...extra, mime: file.type } });
+      queueSend({ chatId, msgType: type, attachment: { ...att, ...extra, mime: file.type } });
     } catch (e) { toast(e.message); }
     finally { t.remove(); }
   }
@@ -1625,6 +1674,7 @@ function connectWS() {
   S.ws = ws;
   ws.onopen = async () => {
     S.wsRetry = 0; setConn(true);
+    flushOutbox();
     callOnReconnect();
     if (S.hadConnected) {
       await loadChats().catch(() => {});
@@ -1642,8 +1692,18 @@ function connectWS() {
     setConn(false);
     if (e.code === 4001) return logout(true);
     if (e.code === 4003) return logout(true, '此帳號已被停權，如有疑問請聯絡管理員');
-    if (S.token) setTimeout(connectWS, Math.min(1000 * 2 ** S.wsRetry++, 15000));
+    if (S.token) { clearTimeout(S.wsTimer); S.wsTimer = setTimeout(connectWS, Math.min(1000 * 2 ** S.wsRetry++, 15000)); }
   };
+}
+// 使用者要傳訊息卻斷線：不用等重試倒數，馬上重連
+function wsKick() {
+  if (!S.token) return;
+  const ws = S.ws;
+  if (ws && ws.readyState === WebSocket.CONNECTING) return;
+  if (ws && ws.readyState === WebSocket.OPEN) return wsCheck();
+  clearTimeout(S.wsTimer); S.wsRetry = 0;
+  if (ws) { ws.onclose = null; ws.onmessage = null; ws.onopen = null; try { ws.close(); } catch { /* 已經斷了 */ } }
+  connectWS();
 }
 function wsSend(obj) {
   if (S.ws?.readyState !== WebSocket.OPEN) return;
@@ -1658,6 +1718,7 @@ function restartWS() {
   if (old) { old.onclose = null; old.onmessage = null; old.onopen = null; try { old.close(); } catch { /* 已經斷了 */ } }
   S.ws = null;
   setConn(false);
+  clearTimeout(S.wsTimer);
   connectWS();
 }
 function wsCheck() {
@@ -1742,6 +1803,8 @@ async function onEvent(ev) {
   switch (ev.type) {
     case 'message': {
       const m = ev.message;
+      // 自己排隊的訊息送到了：拿掉「傳送中」，下面重畫時換成正式訊息
+      if (ev.cid && m.senderId === S.me.id) outboxDone(ev.cid);
       const fresh = !S.chats.has(m.chatId);
       const chat = await ensureChat(m.chatId);
       if (!chat) return;
@@ -1820,6 +1883,12 @@ async function onEvent(ev) {
     }
     case 'pong': S.lastPong = Date.now(); S.pongSeen = true; break;
     case 'error': toast(ev.message); break;
+    case 'sendFail': {
+      const item = outboxDone(ev.cid);
+      if (item && S.active === item.payload.chatId) renderMessages();
+      toast(ev.message || '訊息無法傳送');
+      break;
+    }
     case 'albums': refreshAlbumViews(ev.chatId, ev.albumId); break;
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});

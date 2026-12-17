@@ -22,9 +22,8 @@ function stickerAttachment(st) {
   return { url: st.url, name: 'sticker' + (st.url.match(/\.[a-z0-9]+$/)?.[0] || ''), size: 0, mime, w: st.w || STK_SIZE, h: st.h || STK_SIZE };
 }
 function sendCustomSticker(st) {
-  if (!S.active || !wsReady()) return false;
-  wsSend({ type: 'send', chatId: S.active, msgType: 'sticker', text: '', attachment: stickerAttachment(st) });
-  return true;
+  if (!S.active) return false;
+  return queueSend({ chatId: S.active, msgType: 'sticker', text: '', attachment: stickerAttachment(st) });
 }
 
 async function addStickerFromUrl(att) {
@@ -67,8 +66,7 @@ function stickerPickerItems(onDone, redraw) {
   items.push(head('表情貼圖'));
   for (const em of STICKERS) {
     items.push(h('button', { onclick: () => {
-      if (!wsReady()) return;
-      wsSend({ type: 'send', chatId: S.active, msgType: 'sticker', text: em });
+      queueSend({ chatId: S.active, msgType: 'sticker', text: em });
       onDone();
     } }, em));
   }

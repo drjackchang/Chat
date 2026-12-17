@@ -454,7 +454,7 @@ function postMessage(chatId, senderId, type, text, attachment = null, replyTo = 
                        VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(chatId, senderId, type, text, attachment ? JSON.stringify(attachment) : null, replyTo, t).lastInsertRowid);
   const msg = getMsg(id);
-  broadcastChat(chatId, { type: 'message', message: msg });
+  broadcastChat(chatId, opts.cid ? { type: 'message', message: msg, cid: opts.cid } : { type: 'message', message: msg });
   if (senderId && opts.push !== false) setImmediate(() => pushMessage(chatId, msg));
   if (senderId) {
     q('UPDATE chat_members SET last_read_id = ? WHERE chat_id = ? AND user_id = ?').run(id, chatId, senderId);
@@ -1658,40 +1658,55 @@ function setPresence(uid, isOnline) {
   for (const id of relatedUsers(uid)) sendToUser(id, { type: 'presence', userId: uid, online: isOnline, lastSeen: u.last_seen });
 }
 
+// 最近送出的 cid → 訊息 id（保留 30 分鐘），用來擋掉重連後的重複送出
+const sentCids = new Map();
+setInterval(() => { const old = Date.now() - 30 * 60e3; for (const [k, v] of sentCids) if (v.t < old) sentCids.delete(k); }, 5 * 60e3).unref();
 const wsHandlers = {
   // App 用來確認連線還活著（手機從背景回來時，舊連線可能已經斷了卻沒通知）
   ping(uid, d, ws) { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong' })); },
   send(uid, d) {
+    // cid：App 產生的訊息編號。斷線時訊息會排隊、重連後重送，同一個 cid 只會存一次
+    const cid = typeof d.cid === 'string' && /^[\w-]{8,40}$/.test(d.cid) ? d.cid : null;
+    const fail = (message) => { if (cid) sendToUser(uid, { type: 'sendFail', cid, message: message || null }); else if (message) sendToUser(uid, { type: 'error', message }); };
+    if (cid) {
+      const seen = sentCids.get(uid + ':' + cid);
+      if (seen) {
+        const m = getMsg(seen.id);
+        if (m) sendToUser(uid, { type: 'message', message: m, cid });
+        return;
+      }
+    }
     const chatId = Number(d.chatId);
-    if (!isMember(uid, chatId)) return;
+    if (!isMember(uid, chatId)) return fail('你已不在這個聊天室');
     const allowed = ['text', 'sticker', 'image', 'video', 'audio', 'file', 'location'];
     const type = allowed.includes(d.msgType) ? d.msgType : 'text';
     let text = String(d.text || '').slice(0, 5000);
     let att = null;
     if (['image', 'video', 'audio', 'file'].includes(type)) {
       att = cleanAttachment(d.attachment);
-      if (!att) return;
+      if (!att) return fail();
     } else if (type === 'sticker' && d.attachment) {
       // 自製貼圖：只接受上傳區裡的圖片
       att = cleanAttachment(d.attachment);
-      if (!att || !STICKER_EXT.test(att.url)) return;
+      if (!att || !STICKER_EXT.test(att.url)) return fail();
       text = '';
     } else if (type === 'location') {
       text = cleanLocation(text);
-      if (!text) return;
-    } else if (!text.trim()) return;
+      if (!text) return fail();
+    } else if (!text.trim()) return fail();
     if (type === 'sticker') text = text.slice(0, 32);
     else if (type !== 'location') text = filterText(text);
     const chat = q('SELECT type FROM chats WHERE id = ?').get(chatId);
     if (chat.type === 'direct') {
       const peer = memberIds(chatId).find((id) => id !== uid);
-      if (!peer) return sendToUser(uid, { type: 'error', message: '對方已刪除帳號，無法傳送訊息' });
-      if (hasBlocked(uid, peer)) return sendToUser(uid, { type: 'error', message: '你已封鎖對方，解除封鎖後才能傳送訊息' });
-      if (hasBlocked(peer, uid)) return sendToUser(uid, { type: 'error', message: '目前無法傳送訊息給對方' });
+      if (!peer) return fail('對方已刪除帳號，無法傳送訊息');
+      if (hasBlocked(uid, peer)) return fail('你已封鎖對方，解除封鎖後才能傳送訊息');
+      if (hasBlocked(peer, uid)) return fail('目前無法傳送訊息給對方');
     }
     let replyTo = null;
     if (d.replyTo && q('SELECT 1 FROM messages WHERE id = ? AND chat_id = ?').get(Number(d.replyTo), chatId)) replyTo = Number(d.replyTo);
-    postMessage(chatId, uid, type, text, att, replyTo);
+    const msg = postMessage(chatId, uid, type, text, att, replyTo, { cid });
+    if (cid) sentCids.set(uid + ':' + cid, { id: msg.id, t: Date.now() });
   },
   typing(uid, d) {
     const chatId = Number(d.chatId);
