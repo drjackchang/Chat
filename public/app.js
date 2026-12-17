@@ -95,8 +95,8 @@ const THEMES = [
 // 介面風格：三份獨立的樣式表，切換時直接換掉（theme-boot.js 在載入時先套用，避免閃一下）
 const STYLES = [
   { id: 'clean', name: '清爽', css: '/style.css?v=27', bg: ['#ffffff', '#16191e'] },
-  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=30', bg: ['#f6f4fb', '#07080d'] },
-  { id: 'paper', name: '紙本', css: '/theme-paper.css?v=28', bg: ['#f4efe4', '#171614'] },
+  { id: 'neon', name: '霓光', css: '/theme-neon.css?v=31', bg: ['#f6f4fb', '#07080d'] },
+  { id: 'paper', name: '紙本', css: '/theme-paper.css?v=29', bg: ['#f4efe4', '#171614'] },
 ];
 const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
 function cycleStyle() {
@@ -408,7 +408,7 @@ function renderShell() {
   R.side = h('aside', { class: 'side island' });
   R.main = h('main', { class: 'main island' });
   R.info = h('aside', { class: 'info island hidden' });
-  R.shell = h('div', { class: 'shell' }, R.rail, R.side, R.main, R.info);
+  R.shell = h('div', { class: 'shell' }, R.rail, R.side, listResizer(), R.main, R.info);
   $('#root').replaceChildren(aurora(), R.shell);
   renderRail();
   renderWelcome();
@@ -758,6 +758,37 @@ function closeChat() {
   R.info.classList.add('hidden');
   if (S.view === 'people') showNetworkInMain(); else renderWelcome();
   renderChatList();
+}
+// 電腦版：拖曳聊天清單和聊天室中間的分隔線調整寬度，記在這台裝置；雙擊恢復預設
+const LIST_W_KEY = 'lian-list-w';
+function applyListWidth(w) {
+  const root = document.documentElement;
+  if (!w) { root.classList.remove('list-w'); root.style.removeProperty('--list-w'); return; }
+  const max = Math.max(280, Math.min(640, innerWidth - 520));
+  w = Math.round(Math.max(260, Math.min(max, w)));
+  root.style.setProperty('--list-w', w + 'px'); root.classList.add('list-w');
+  return w;
+}
+applyListWidth(Number(localStorage.getItem(LIST_W_KEY)) || 0);
+addEventListener('resize', () => { const w = Number(localStorage.getItem(LIST_W_KEY)); if (w) applyListWidth(w); });
+function listResizer() {
+  const bar = h('div', { class: 'list-resizer', title: '拖曳調整聊天清單寬度（雙擊恢復）', role: 'separator', 'aria-orientation': 'vertical' });
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX, startW = R.side.getBoundingClientRect().width;
+    bar.setPointerCapture(e.pointerId); bar.classList.add('dragging'); document.documentElement.classList.add('list-dragging');
+    let w = startW;
+    const move = (ev) => { w = applyListWidth(startW + ev.clientX - startX); };
+    const up = () => {
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up);
+      bar.classList.remove('dragging'); document.documentElement.classList.remove('list-dragging');
+      try { localStorage.setItem(LIST_W_KEY, String(w)); } catch { /* ignore */ }
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+  });
+  bar.addEventListener('dblclick', () => { applyListWidth(0); try { localStorage.removeItem(LIST_W_KEY); } catch { /* ignore */ } });
+  return bar;
 }
 // 關閉聊天（像 LINE）：離開這個聊天室，對方再傳訊息也不會被自動標成已讀
 function leaveChat() {

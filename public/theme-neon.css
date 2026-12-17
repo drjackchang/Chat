@@ -603,7 +603,6 @@ mark { background: color-mix(in srgb, #facc15 50%, transparent); color: inherit;
   .shell.in-chat .main { display: flex; position: fixed; inset: 0; z-index: 40; padding-top: env(safe-area-inset-top); }
   .shell.in-chat .side, .shell.in-chat .rail { display: none; }
   .back-btn, .only-mobile { display: inline-flex; }
-  .close-chat-btn { display: none; }
   .info { position: fixed; inset: 0; width: 100%; z-index: 60; }
   .msg .body { max-width: 82%; }
   .msg-actions { display: none; }
