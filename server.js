@@ -206,6 +206,26 @@ CREATE TABLE IF NOT EXISTS album_items (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_album_items ON album_items(album_id, id);
+-- @ 提及：user_id 0 代表「所有人」（只限這個群組的成員）
+CREATE TABLE IF NOT EXISTS message_mentions (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  chat_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mentions_user ON message_mentions(chat_id, user_id, message_id);
+-- # 標籤：訊息裡打的 #標籤（inline = 1），或之後由聊天室成員幫訊息加上的標籤
+CREATE TABLE IF NOT EXISTS message_tags (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  chat_id INTEGER NOT NULL,
+  tag TEXT NOT NULL,
+  added_by INTEGER,
+  inline INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_tags_chat ON message_tags(chat_id, tag);
+CREATE INDEX IF NOT EXISTS idx_tags_tag ON message_tags(tag);
 CREATE TABLE IF NOT EXISTS stickers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -392,7 +412,38 @@ function formatMsg(m) {
     attachment: m.deleted || !m.attachment ? null : JSON.parse(m.attachment),
     replyTo, editedAt: m.edited_at || null, deleted: !!m.deleted, removed: m.deleted === 2, createdAt: m.created_at,
     reactions: reactions.map((r) => ({ userId: r.user_id, emoji: r.emoji })),
+    ...msgExtras(m),
   };
+}
+// 訊息上的 @ 提及與 # 標籤
+function msgExtras(m) {
+  if (m.deleted || m.type === 'system') return {};
+  const out = {};
+  const men = q('SELECT user_id FROM message_mentions WHERE message_id = ?').all(m.id).map((r) => r.user_id);
+  if (men.length) { out.mentions = men.filter((x) => x); if (men.includes(0)) out.mentionAll = true; }
+  const tags = q('SELECT tag, added_by, inline FROM message_tags WHERE message_id = ? ORDER BY created_at, tag').all(m.id);
+  if (tags.length) out.tags = tags.map((t) => ({ tag: t.tag, by: t.added_by, inline: !!t.inline }));
+  return out;
+}
+// #標籤：字母、數字、底線（中文也可以），最多 30 字；網址裡的 # 不算
+const TAG_RE = /(^|[^\p{L}\p{N}_&#/])#([\p{L}\p{N}_]{1,30})/gu;
+function cleanTag(raw) {
+  const t = String(raw || '').trim().replace(/^#+/, '').toLowerCase();
+  return /^[\p{L}\p{N}_]{1,30}$/u.test(t) ? t : null;
+}
+function inlineTags(text) {
+  const out = new Set();
+  for (const m of String(text || '').matchAll(TAG_RE)) { const t = cleanTag(m[2]); if (t) out.add(t); if (out.size >= 10) break; }
+  return [...out];
+}
+function setInlineTags(messageId, chatId, uid, text) {
+  q('DELETE FROM message_tags WHERE message_id = ? AND inline = 1').run(messageId);
+  const ins = q('INSERT OR IGNORE INTO message_tags (message_id, chat_id, tag, added_by, inline, created_at) VALUES (?, ?, ?, ?, 1, ?)');
+  for (const t of inlineTags(text)) ins.run(messageId, chatId, t, uid, now());
+}
+function clearMsgMarks(messageId) {
+  q('DELETE FROM message_tags WHERE message_id = ?').run(messageId);
+  q('DELETE FROM message_mentions WHERE message_id = ?').run(messageId);
 }
 const getMsg = (id) => formatMsg(q('SELECT * FROM messages WHERE id = ?').get(Number(id)));
 
@@ -418,6 +469,9 @@ function chatSummary(chatId, userId) {
     id: c.id, type: c.type, name: c.name, avatar: c.avatar, createdBy: c.created_by, createdAt: c.created_at,
     members: members.map((m) => ({ ...publicUser(m), lastReadId: m.last_read_id })),
     pinned: !!me.pinned, muted: !!me.muted, unread,
+    mentionId: q(`SELECT MIN(mm.message_id) AS id FROM message_mentions mm JOIN messages msg ON msg.id = mm.message_id
+                  WHERE mm.chat_id = ? AND mm.message_id > ? AND mm.user_id IN (0, ?) AND msg.sender_id != ? AND msg.deleted = 0`)
+      .get(chatId, me.last_read_id, userId, userId).id || null,
     peerGone: c.type === 'direct' && members.length < 2,
     lastMessage: last ? formatMsg(last) : null,
     pinnedMessage: c.pinned_message_id ? getMsg(c.pinned_message_id) : null,
@@ -453,6 +507,12 @@ function postMessage(chatId, senderId, type, text, attachment = null, replyTo = 
   const id = Number(q(`INSERT INTO messages (chat_id, sender_id, type, text, attachment, reply_to, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(chatId, senderId, type, text, attachment ? JSON.stringify(attachment) : null, replyTo, t).lastInsertRowid);
+  if (senderId && (opts.mentions?.length || opts.mentionAll)) {
+    const ins = q('INSERT OR IGNORE INTO message_mentions (message_id, chat_id, user_id) VALUES (?, ?, ?)');
+    if (opts.mentionAll) ins.run(id, chatId, 0);
+    for (const u of opts.mentions || []) ins.run(id, chatId, u);
+  }
+  if (senderId && type === 'text') setInlineTags(id, chatId, senderId, text);
   const msg = getMsg(id);
   broadcastChat(chatId, opts.cid ? { type: 'message', message: msg, cid: opts.cid } : { type: 'message', message: msg });
   if (senderId && opts.push !== false) setImmediate(() => pushMessage(chatId, msg));
@@ -824,6 +884,60 @@ route('GET', '/api/chats/:id/media', ({ user, params }) => {
   const rows = q(`SELECT * FROM messages WHERE chat_id = ? AND deleted = 0
                   AND type IN ('image', 'video', 'file', 'audio') ORDER BY id DESC LIMIT 300`).all(chatId);
   return { messages: rows.map(formatMsg) };
+});
+
+// ── # 標籤：標記訊息重點，大家點標籤就能找到；「標籤」頁列出所有聊天室用過的標籤
+function tagsChanged(chatId) { broadcastChat(chatId, { type: 'tags', chatId }); }
+route('GET', '/api/tags', ({ user, query }) => {
+  const chatId = query.get('chatId') ? requireMember(user.id, query.get('chatId')) : null;
+  const rows = q(`SELECT t.tag, t.chat_id, COUNT(*) AS n, MAX(t.created_at) AS last FROM message_tags t
+                  JOIN chat_members cm ON cm.chat_id = t.chat_id AND cm.user_id = ?
+                  JOIN messages m ON m.id = t.message_id AND m.deleted = 0
+                  ${chatId ? 'WHERE t.chat_id = ?' : ''} GROUP BY t.tag, t.chat_id`).all(...(chatId ? [user.id, chatId] : [user.id]));
+  const byTag = new Map();
+  for (const r of rows) {
+    if (!byTag.has(r.tag)) byTag.set(r.tag, { tag: r.tag, count: 0, last: 0, chats: [] });
+    const g = byTag.get(r.tag);
+    g.count += r.n; g.last = Math.max(g.last, r.last); g.chats.push({ chatId: r.chat_id, count: r.n, last: r.last });
+  }
+  const tags = [...byTag.values()].sort((a, b) => b.last - a.last);
+  for (const g of tags) g.chats.sort((a, b) => b.last - a.last);
+  return { tags };
+});
+route('GET', '/api/tags/messages', ({ user, query }) => {
+  const tag = cleanTag(query.get('tag'));
+  if (!tag) return { messages: [] };
+  const chatId = query.get('chatId') ? requireMember(user.id, query.get('chatId')) : null;
+  const rows = q(`SELECT m.* FROM message_tags t JOIN messages m ON m.id = t.message_id AND m.deleted = 0
+                  JOIN chat_members cm ON cm.chat_id = t.chat_id AND cm.user_id = ?
+                  WHERE t.tag = ? ${chatId ? 'AND t.chat_id = ?' : ''} ORDER BY m.id DESC LIMIT 300`).all(...(chatId ? [user.id, tag, chatId] : [user.id, tag]));
+  return { messages: rows.map(formatMsg) };
+});
+route('POST', '/api/messages/:id/tags', ({ user, params, body }) => {
+  const m = q('SELECT * FROM messages WHERE id = ?').get(Number(params.id));
+  if (!m || m.deleted || m.type === 'system' || !isMember(user.id, m.chat_id)) fail(404, '找不到訊息');
+  const tag = cleanTag(body.tag);
+  if (!tag) fail(400, '標籤只能用文字、數字或底線，最多 30 字');
+  if (q('SELECT COUNT(*) AS n FROM message_tags WHERE message_id = ?').get(m.id).n >= 10) fail(400, '一則訊息最多 10 個標籤');
+  q('INSERT OR IGNORE INTO message_tags (message_id, chat_id, tag, added_by, inline, created_at) VALUES (?, ?, ?, ?, 0, ?)').run(m.id, m.chat_id, tag, user.id, now());
+  broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
+  tagsChanged(m.chat_id);
+  return { message: getMsg(m.id) };
+});
+route('DELETE', '/api/messages/:id/tags/:tag', ({ user, params }) => {
+  const m = q('SELECT * FROM messages WHERE id = ?').get(Number(params.id));
+  if (!m || !isMember(user.id, m.chat_id)) fail(404, '找不到訊息');
+  const tag = cleanTag(decodeURIComponent(params.tag));
+  const row = tag && q('SELECT * FROM message_tags WHERE message_id = ? AND tag = ?').get(m.id, tag);
+  if (!row) fail(404, '找不到標籤');
+  // 訊息裡直接打的 #標籤 要改訊息內容才會拿掉；別人加的標籤，加的人、發訊息的人或群組建立者可以拿掉
+  if (row.inline) fail(400, '這個標籤寫在訊息裡，編輯訊息才能拿掉');
+  const chat = q('SELECT created_by FROM chats WHERE id = ?').get(m.chat_id);
+  if (![row.added_by, m.sender_id, chat.created_by].includes(user.id) && !isAdmin(user)) fail(403, '只有加標籤的人、發訊息的人或群組建立者可以拿掉');
+  q('DELETE FROM message_tags WHERE message_id = ? AND tag = ?').run(m.id, tag);
+  broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
+  tagsChanged(m.chat_id);
+  return { message: getMsg(m.id) };
 });
 
 // ── 相簿（像 LINE：每個聊天室的成員一起看、一起加照片；聊天室外面的「相簿」頁列出所有聊天室的相簿）
@@ -1281,6 +1395,7 @@ route('DELETE', '/api/admin/messages/:id', ({ user, params }) => {
   const files = attachmentUrls(m.attachment ? [m] : []);
   q("UPDATE messages SET deleted = 2, text = '', attachment = NULL WHERE id = ?").run(m.id);
   q('DELETE FROM reactions WHERE message_id = ?').run(m.id);
+  clearMsgMarks(m.id); tagsChanged(m.chat_id);
   // 管理員移除的照片也要從相簿拿掉
   const inAlbums = q('SELECT DISTINCT album_id FROM album_items WHERE message_id = ?').all(m.id);
   q('DELETE FROM album_items WHERE message_id = ?').run(m.id);
@@ -1372,14 +1487,17 @@ function sendFcm(dev, payload) {
     return r;
   });
 }
-const RECIPIENTS = (table) => `SELECT s.* FROM ${table} s JOIN chat_members m ON m.user_id = s.user_id
-  WHERE m.chat_id = ? AND m.user_id != ? AND m.muted = 0
+// 訊息的收件人：沒關通知的成員，加上被 @ 提及的成員（就算關了通知也會收到）
+const MSG_RECIPIENTS = (table) => `SELECT s.* FROM ${table} s JOIN chat_members m ON m.user_id = s.user_id
+  WHERE m.chat_id = ? AND m.user_id != ?
+  AND (m.muted = 0 OR EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = ? AND mm.user_id IN (0, m.user_id)))
   AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = m.user_id AND b.blocked_id = ?)`;
 function pushMessage(chatId, msg) {
   try {
-    const subs = q(RECIPIENTS('push_subs')).all(chatId, msg.senderId, msg.senderId);
-    const devs = apns.enabled ? q(RECIPIENTS('apns_tokens')).all(chatId, msg.senderId, msg.senderId) : [];
-    const droids = fcm.enabled ? q(RECIPIENTS('fcm_tokens')).all(chatId, msg.senderId, msg.senderId) : [];
+    const args = [chatId, msg.senderId, msg.id, msg.senderId];
+    const subs = q(MSG_RECIPIENTS('push_subs')).all(...args);
+    const devs = apns.enabled ? q(MSG_RECIPIENTS('apns_tokens')).all(...args) : [];
+    const droids = fcm.enabled ? q(MSG_RECIPIENTS('fcm_tokens')).all(...args) : [];
     if (!subs.length && !devs.length && !droids.length) return;
     const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
     const sender = getUser(msg.senderId);
@@ -1390,8 +1508,10 @@ function pushMessage(chatId, msg) {
       const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(uid, sender.id)?.nickname;
       const name = nick || sender.display_name;
       const en = isEn(uid);
+      const mentioned = msg.mentionAll || (msg.mentions || []).includes(uid);
+      const who = mentioned ? (en ? `${name} mentioned you: ` : `${name} 提到了你：`) : `${name}${en ? ': ' : '：'}`;
       const payload = preview
-        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? `${name}${en ? ': ' : '：'}` : '') + msgPreviewText(msg, en).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
+        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? who : '') + msgPreviewText(msg, en).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
         : { title: SERVER_NAME, body: en ? 'You have a new message' : '你有一則新訊息', icon: '/icon-192.png' };
       return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
     };
@@ -1705,7 +1825,14 @@ const wsHandlers = {
     }
     let replyTo = null;
     if (d.replyTo && q('SELECT 1 FROM messages WHERE id = ? AND chat_id = ?').get(Number(d.replyTo), chatId)) replyTo = Number(d.replyTo);
-    const msg = postMessage(chatId, uid, type, text, att, replyTo, { cid });
+    // @ 提及只在群組有效，而且只能提及這個群組的成員；@所有人 也只通知這個群組
+    let mentions = [], mentionAll = false;
+    if (chat.type === 'group' && type === 'text') {
+      const members = new Set(memberIds(chatId));
+      mentions = [...new Set([].concat(d.mentions || []).map(Number))].filter((x) => x !== uid && members.has(x)).slice(0, 50);
+      mentionAll = !!d.mentionAll;
+    }
+    const msg = postMessage(chatId, uid, type, text, att, replyTo, { cid, mentions, mentionAll });
     if (cid) sentCids.set(uid + ':' + cid, { id: msg.id, t: Date.now() });
   },
   typing(uid, d) {
@@ -1737,6 +1864,7 @@ const wsHandlers = {
     if (!m || m.sender_id !== uid || m.deleted) return;
     q('UPDATE messages SET deleted = 1, text = \'\', attachment = NULL WHERE id = ?').run(m.id);
     q('DELETE FROM reactions WHERE message_id = ?').run(m.id);
+    clearMsgMarks(m.id); tagsChanged(m.chat_id);
     const c = q('SELECT pinned_message_id FROM chats WHERE id = ?').get(m.chat_id);
     broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
     if (c.pinned_message_id === m.id) { q('UPDATE chats SET pinned_message_id = NULL WHERE id = ?').run(m.chat_id); pushChatToMembers(m.chat_id); }
@@ -1745,8 +1873,11 @@ const wsHandlers = {
     const m = q('SELECT * FROM messages WHERE id = ?').get(Number(d.messageId));
     const text = String(d.text || '').slice(0, 5000);
     if (!m || m.sender_id !== uid || m.deleted || m.type !== 'text' || !text.trim()) return;
-    q('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?').run(filterText(text), now(), m.id);
+    const clean = filterText(text);
+    q('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?').run(clean, now(), m.id);
+    setInlineTags(m.id, m.chat_id, uid, clean);
     broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
+    tagsChanged(m.chat_id);
   },
 };
 

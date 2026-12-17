@@ -306,3 +306,51 @@ html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
   .list-resizer:hover::after, .list-resizer.dragging::after { background: var(--accent); }
   html.list-dragging, html.list-dragging * { cursor: col-resize !important; user-select: none !important; }
 }
+/* ── @ 提及與 # 標籤 */
+.hashtag, .mention { color: var(--accent); font-weight: 600; cursor: pointer; }
+.msg.mine .bubble .hashtag, .msg.mine .bubble .mention { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.mention.me { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 4px; padding: 0 2px; }
+.msg.mine .mention.me { background: rgba(255, 255, 255, .22); }
+.msg-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.msg.mine .msg-tags { justify-content: flex-end; }
+.tag-chip { border: 0; border-radius: 999px; padding: 3px 9px; font: inherit; font-size: .78em; font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.tag-chip em { font-style: normal; opacity: .7; }
+.tag-chip.big { font-size: .9em; padding: 5px 11px; }
+.tag-x { border: 0; background: none; color: inherit; font-size: 1.15em; line-height: 1; cursor: pointer; padding: 0 0 0 2px; }
+.tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.info-tags { padding: 0 2px 12px; }
+.mention-flag { color: var(--danger, #e5484d); font-weight: 700; margin-right: 6px; }
+.mention-btn { position: absolute; right: 24px; top: 80px; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: .82em; font-weight: 700; z-index: 6; box-shadow: var(--shadow); border: 0; cursor: pointer; }
+.suggest { position: absolute; left: 12px; right: 12px; bottom: 100%; margin-bottom: 6px; max-height: 260px; overflow-y: auto; background: var(--card, var(--panel)); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 4px; z-index: 20; }
+.suggest-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 7px 10px; border-radius: 10px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.suggest-item.on, .suggest-item:hover { background: var(--hover); }
+.suggest-ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 800; flex: none; }
+.suggest-txt { display: flex; flex-direction: column; min-width: 0; }
+.suggest-txt small { color: var(--muted); font-size: .8em; }
+.tag-cur { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+.tag-add { display: flex; align-items: center; gap: 8px; }
+.tag-add .input { flex: 1; min-width: 0; }
+.tag-hash { font-weight: 800; color: var(--accent); font-size: 1.2em; }
+.tag-sugg { margin-top: 14px; }
+.tag-sugg .section-title { padding-left: 0; }
+.tag-scope { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.scope-chip { border: 1px solid var(--border); background: none; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85em; color: inherit; cursor: pointer; }
+.scope-chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.tag-results { display: flex; flex-direction: column; max-height: 60vh; overflow-y: auto; }
+.tag-hit { display: flex; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 10px 6px; border-radius: 12px; cursor: pointer; font: inherit; color: inherit; align-items: flex-start; }
+.tag-hit:hover { background: var(--hover); }
+.tag-hit-mid { min-width: 0; flex: 1; }
+.tag-hit-meta { display: flex; gap: 8px; font-size: .8em; color: var(--muted); align-items: baseline; flex-wrap: wrap; }
+.tag-hit-meta b { color: var(--text); font-size: 1.1em; }
+.tag-hit-chat { color: var(--accent); font-weight: 600; }
+.tag-hit-text { white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+.tags-side { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.tag-card { background: var(--card, var(--panel)); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; }
+.tag-card-head { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.tag-card-name { font-weight: 800; color: var(--accent); font-size: 1.05em; }
+.tag-card-n { color: var(--muted); font-size: .82em; }
+.tag-card-chats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tag-in { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: none; border-radius: 999px; padding: 2px 9px 2px 3px; font: inherit; font-size: .8em; color: inherit; cursor: pointer; max-width: 100%; }
+.tag-in span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-in em { font-style: normal; color: var(--muted); }
+.tags-empty p { margin: 6px 0; }

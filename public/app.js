@@ -31,6 +31,7 @@ const ICONS = {
   album: '<rect x="7" y="7" width="14" height="14" rx="2.5"/><path d="M17 3H5.5A2.5 2.5 0 0 0 3 5.5V17"/><circle cx="12" cy="12" r="1.4"/><polyline points="21 17 17.5 13.5 10 21"/>',
   camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+  hash: '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
@@ -392,6 +393,7 @@ function renderShell() {
     chats: h('button', { class: 'rail-btn', title: '聊天', onclick: () => setView('chats') }, icon('chat'), R.chatsBadge, h('em', {}, '聊天')),
     people: h('button', { class: 'rail-btn', title: '人脈', onclick: () => setView('people') }, icon('network'), R.peopleBadge, h('em', {}, '人脈')),
     albums: h('button', { class: 'rail-btn', title: '相簿', onclick: () => setView('albums') }, icon('album'), h('em', {}, '相簿')),
+    tags: h('button', { class: 'rail-btn', title: '標籤', onclick: () => setView('tags') }, icon('hash'), h('em', {}, '標籤')),
     settings: h('button', { class: 'rail-btn', title: '設定', onclick: () => setView('settings') }, icon('settings'), h('em', {}, '設定')),
   };
   R.themeBtn = h('button', { class: 'rail-btn theme-btn', title: '切換深色/淺色', onclick: () => {
@@ -402,7 +404,7 @@ function renderShell() {
   R.railCircles = h('div', { class: 'rail-circles' });
   R.rail = h('nav', { class: 'rail' },
     h('div', { class: 'rail-logo', title: 'Lian' }, h('img', { src: '/icon-192.png', alt: '' })),
-    R.railBtns.chats, R.railBtns.people, R.railBtns.albums,
+    R.railBtns.chats, R.railBtns.people, R.railBtns.albums, R.railBtns.tags,
     h('div', { class: 'rail-sep' }), R.railCircles,
     h('div', { class: 'spacer' }), R.conn, R.styleBtn, R.themeBtn, R.railBtns.settings, R.railMe);
   R.side = h('aside', { class: 'side island' });
@@ -475,6 +477,8 @@ function renderSide() {
     renderPeople();
   } else if (S.view === 'albums') {
     renderAlbumsSide();
+  } else if (S.view === 'tags') {
+    renderTagsSide();
   } else {
     renderSettings();
   }
@@ -516,7 +520,8 @@ function renderChatList() {
       ? h('div', { class: 'preview typing' }, c.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入…` : '正在輸入…')
       : c.id !== S.active && getDraft(c.id)
         ? h('div', { class: 'preview' }, h('span', { class: 'draft-tag' }, '草稿：'), getDraft(c.id).replace(/\s+/g, ' '))
-        : h('div', { class: 'preview' }, raw(preview(c.lastMessage, c)) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
+        : h('div', { class: 'preview' }, c.mentionId && c.id !== S.active ? h('span', { class: 'mention-flag' }, '有人提到你') : null,
+          raw(preview(c.lastMessage, c)) || (c.type === 'note' ? '記下想法、存放檔案與連結' : ''));
     return h('div', {
       class: 'chat-item' + (c.id === S.active ? ' active' : ''),
       onclick: () => openChat(c.id),
@@ -720,6 +725,7 @@ async function openChat(id, jumpId) {
   const chat = S.chats.get(id);
   if (!chat) return;
   if (S.active !== id) { S.replyTo = null; S.editing = null; }
+  const mentionId = chat.mentionId;
   S.active = id;
   if (S.view !== 'chats') { S.view = 'chats'; renderRail(); renderSide(); } else renderChatList();
   R.shell.classList.add('in-chat');
@@ -727,6 +733,7 @@ async function openChat(id, jumpId) {
   if (!S.msgs.has(id)) await loadMessages(id);
   else { renderMessages({ keep: 'bottom' }); syncActive(); }
   if (jumpId) jumpTo(jumpId);
+  showMentionJump(!jumpId && mentionId);
   markRead(id);
   if (S.showInfo) renderInfo();
   if (matchMedia('(pointer: fine)').matches) R.input?.focus();
@@ -830,7 +837,7 @@ function markRead(chatId, force = false) {
   const me = c.members.find((m) => m.id === S.me.id);
   if (c.unread || (me && me.lastReadId < c.lastMessage.id)) {
     wsSend({ type: 'read', chatId, messageId: c.lastMessage.id });
-    c.unread = 0;
+    c.unread = 0; c.mentionId = null;
     if (me) me.lastReadId = c.lastMessage.id;
     updateBadges(); renderChatList();
   }
@@ -880,7 +887,8 @@ function renderMain() {
     iconBtn('search', toggleSearch, '搜尋訊息'),
     iconBtn('info', toggleInfo, '聊天室資訊'),
     iconBtn('x', () => leaveChat(), '關閉聊天（新訊息不會自動已讀）', 'close-chat-btn'));
-  R.main.replaceChildren(head, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.composer);
+  R.mentionBtn = h('button', { class: 'mention-btn hidden' }, '@ 有人提到你');
+  R.main.replaceChildren(head, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.mentionBtn, R.composer);
   // 拖放上傳
   let dragDepth = 0; let hint = null;
   R.main.ondragenter = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (dragDepth++ === 0) { hint = h('div', { class: 'drop-hint' }, '放開以傳送檔案'); R.main.append(hint); } };
@@ -1056,7 +1064,7 @@ function msgEl(m, prev, chat) {
   } else {
     const jumbo = !m.replyTo && isJumbo(m.text);
     bubble = h('div', { class: 'bubble' + (jumbo ? ' jumbo' : '') },
-      m.replyTo ? quoteEl(m.replyTo) : null, linkify(m.text), m.editedAt ? h('span', { class: 'edited' }, '(已編輯)') : null);
+      m.replyTo ? quoteEl(m.replyTo) : null, richText(m), m.editedAt ? h('span', { class: 'edited' }, '(已編輯)') : null);
   }
 
   // 已讀
@@ -1098,7 +1106,7 @@ function msgEl(m, prev, chat) {
     showAv ? h('div', { class: 'av-col' }, grouped ? null : h('div', { style: { cursor: 'pointer' }, onclick: () => profileModal(u) }, avatar(u.avatar, u.displayName, u.id, 34))) : null,
     h('div', { class: 'body' },
       showAv && !grouped ? h('div', { class: 'sender' }, u.displayName) : null,
-      line, reacts));
+      line, tagChips(m), reacts));
 }
 const a = (m) => m.attachment || {};
 function quoteEl(r) {
@@ -1158,6 +1166,7 @@ function messageMenu(m, x, y) {
     m.type === 'text' ? menuItem('複製', 'copy', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'))) : null,
     m.type !== 'call' ? menuItem('轉傳', 'forward', () => forwardModal(m)) : null,
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
+    m.type !== 'call' ? menuItem('加標籤', 'hash', () => tagEditor(m)) : null,
     m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
     m.type === 'image' || m.type === 'video' ? menuItem('存到相簿', 'album', () => saveMessageToAlbum(m)) : null,
     m.type === 'image' ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
@@ -1257,6 +1266,7 @@ function buildComposer() {
     iconBtn('smile', togglePicker, '表情與貼圖'),
     R.sendBtn, R.fileIn);
   const box = h('div', { class: 'composer' }, R.replyBar, R.row);
+  setupSuggest(box);
   renderReplyBar(); updateSendBtn();
   return box;
 }
@@ -1278,13 +1288,14 @@ function updateSendBtn() {
 }
 let lastTyping = 0;
 function onInput() {
-  autoGrow(); updateSendBtn();
+  autoGrow(); updateSendBtn(); updateSuggest();
   if (!S.editing) setDraft(S.active, R.input.value);
   if (R.input.value && Date.now() - lastTyping > 2500 && S.chats.get(S.active)?.type !== 'note') {
     lastTyping = Date.now(); wsSend({ type: 'typing', chatId: S.active });
   }
 }
 function onKey(e) {
+  if (suggestKey(e)) return;
   if (e.key !== 'Enter' || e.isComposing) return;
   const send = S.settings.enterSend ? !e.shiftKey : (e.ctrlKey || e.metaKey);
   if (send) { e.preventDefault(); sendText(); }
@@ -1298,7 +1309,8 @@ function sendText() {
   const text = R.input.value.replace(/\s+$/, '');
   if (!text.trim()) return;
   if (S.editing) { if (!wsReady()) return; wsSend({ type: 'edit', messageId: S.editing.id, text }); }
-  else queueSend({ chatId: S.active, msgType: 'text', text, replyTo: S.replyTo?.id });
+  else queueSend({ chatId: S.active, msgType: 'text', text, replyTo: S.replyTo?.id, ...mentionsFor(text, S.chats.get(S.active)) });
+  S.picked?.clear(); hideSuggest();
   if (!S.editing) setDraft(S.active, '');
   R.input.value = S.editing ? getDraft(S.active) : ''; S.replyTo = null; S.editing = null;
   autoGrow(); updateSendBtn(); renderReplyBar(); lastTyping = 0;
@@ -1545,6 +1557,7 @@ async function renderInfo() {
         avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? t('（你）') : '')), h('div', { class: 'sub' }, presenceText(u)))); }),
     ] : null,
     h('div', { class: 'section-title' }, '相簿'), chatAlbumsSection(chat),
+    chat.type !== 'note' ? h('div', { class: 'section-title' }, '標籤') : null, chat.type !== 'note' ? chatTagsSection(chat) : null,
     h('div', { class: 'section-title' }, '照片・影片'), media,
     h('div', { class: 'section-title' }, '檔案・語音'), files,
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
@@ -1871,6 +1884,7 @@ async function onEvent(ev) {
       if (!fresh) {
         chat.lastMessage = m;
         if (m.senderId && m.senderId !== S.me.id) chat.unread++;
+        if (mentionsMe(m) && !chat.mentionId) chat.mentionId = m.id;
       }
       if (S.active === m.chatId) {
         const el = R.msgList;
@@ -1941,6 +1955,7 @@ async function onEvent(ev) {
     }
     case 'pong': S.lastPong = Date.now(); S.pongSeen = true; break;
     case 'error': toast(ev.message); break;
+    case 'tags': onTagsChanged(ev.chatId); break;
     case 'sendFail': {
       const item = outboxDone(ev.cid);
       if (item && S.active === item.payload.chatId) renderMessages();

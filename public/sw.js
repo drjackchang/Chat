@@ -1,6 +1,6 @@
 // Lian Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'lian-v55';
-const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/i18n.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/bgremove.js', '/stickers.js', '/location.js', '/albums.js', '/qr.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'lian-v56';
+const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/i18n.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/bgremove.js', '/stickers.js', '/location.js', '/albums.js', '/tags.js', '/qr.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
