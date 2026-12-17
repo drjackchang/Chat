@@ -296,10 +296,10 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
   html .chat-head > .icon-btn { width: 34px; min-width: 34px; }
   html .chat-head .title { margin-left: 8px; }
 }
-/* 電腦版：聊天清單篩選標籤換行顯示，不會被切掉；聊天清單寬度可以拖曳調整 */
+/* 聊天清單篩選標籤換行顯示，不會被切掉（手機、電腦都一樣）；電腦版聊天清單寬度可以拖曳調整 */
+html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
 .list-resizer { display: none; }
 @media (min-width: 761px) {
-  html .filter-row { flex-wrap: wrap; overflow: visible; }
   html.list-w .side { width: var(--list-w); }
   .list-resizer { display: block; flex: none; width: 9px; margin: 0 -5px 0 -4px; position: relative; z-index: 5; cursor: col-resize; touch-action: none; }
   .list-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 2px; background: transparent; transition: background .15s; }
