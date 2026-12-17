@@ -253,6 +253,50 @@ async function renderAlbumsSide() {
     h('div', { class: 'album-wall' }, list.map((a) => albumCard(a, 0))))));
 }
 
+// ── 迴紋針 →「Lian 相簿」：從自己看得到的任何相簿挑照片、影片，直接傳到目前的聊天室
+async function sendFromAlbums(chatId) {
+  if (!chatId) return;
+  let albums = [];
+  try { ({ albums } = await api('GET', '/api/albums')); } catch (e) { return toast(e.message); }
+  albums = albums.filter((a) => a.count > 0);
+  const body = h('div', { class: 'album-send' });
+  const picked = new Map(); // item id → item
+  const sendBtn = () => $$('.album-send-modal .modal-foot .btn.primary').pop();
+  const updateBtn = () => { const b = sendBtn(); if (b) b.textContent = picked.size ? t(`傳送 ${picked.size} 個`) : t('傳送'); };
+  const showList = () => {
+    picked.clear(); updateBtn();
+    if (!albums.length) return body.replaceChildren(h('div', { class: 'empty' }, '還沒有放了照片的相簿。可以在聊天室資訊 → 相簿建立，或長按聊天裡的照片「存到相簿」。'));
+    // 這個聊天室的相簿排前面
+    const list = [...albums].sort((x, y) => (y.chatId === chatId) - (x.chatId === chatId));
+    body.replaceChildren(h('div', { class: 'album-wall album-send-wall' }, list.map((a) => h('button', { class: 'album-card', onclick: () => showAlbum(a) },
+      albumCover(a, 0), h('b', {}, a.name), h('small', {}, a.chatId === chatId ? t(`${a.count} 個項目`) : t(`${albumChatName(a.chatId) || '聊天室'}・${a.count} 個項目`))))));
+  };
+  const showAlbum = async (a) => {
+    let items = [];
+    body.replaceChildren(h('div', { class: 'empty' }, '載入中…'));
+    try { ({ items } = await api('GET', `/api/albums/${a.id}`)); } catch (e) { toast(e.message); return showList(); }
+    picked.clear(); updateBtn();
+    const grid = h('div', { class: 'media-grid album-grid pick' }, items.map((it) => {
+      const cell = h('div', { class: 'album-cell', onclick: () => {
+        if (picked.has(it.id)) picked.delete(it.id); else picked.set(it.id, it);
+        cell.classList.toggle('on', picked.has(it.id)); updateBtn();
+      } }, it.type === 'video'
+        ? [h('video', { src: it.attachment.url, preload: 'metadata', muted: true, playsinline: true }), h('span', { class: 'album-play' }, '▶')]
+        : h('img', { src: it.attachment.url, alt: '', loading: 'lazy' }),
+      h('span', { class: 'album-check' }, icon('check')));
+      return cell;
+    }));
+    body.replaceChildren(
+      h('button', { class: 'album-send-back', onclick: showList }, icon('back'), h('span', {}, a.name)),
+      items.length ? grid : h('div', { class: 'empty' }, '這個相簿是空的'));
+  };
+  modal('從 Lian 相簿傳送', body, [{ label: '取消' }, { label: '傳送', primary: true, onClick: () => {
+    if (!picked.size) { toast('請先選擇照片或影片'); return false; }
+    for (const it of picked.values()) queueSend({ chatId, msgType: it.type === 'video' ? 'video' : 'image', attachment: it.attachment });
+  } }], null, 'wide album-modal album-send-modal');
+  showList();
+}
+
 // 相簿有變動（自己或別人）：更新開著的相簿、資訊欄、相簿頁
 function refreshAlbumViews(chatId, albumId) {
   if (albumSheet && (!albumId || albumSheet.id === albumId)) albumSheet.refresh();

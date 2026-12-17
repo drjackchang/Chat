@@ -1200,7 +1200,7 @@ function buildComposer() {
       showMenu(r.left, r.top, [
         canCapture() ? menuItem('拍照', 'camera', () => pickFiles('image/*', true)) : null,
         canCapture() ? menuItem('錄影', 'video', () => pickFiles('video/*', true)) : null,
-        menuItem('相簿', 'image', () => pickFiles('image/*,video/*')),
+        menuItem('Lian 相簿', 'album', () => sendFromAlbums(S.active)),
         menuItem('檔案', 'file', () => pickFiles('')),
         menuItem('分享位置', 'mapPin', () => shareLocation()),
       ]);
@@ -1208,6 +1208,7 @@ function buildComposer() {
       if (S.menu) S.menu.style.top = Math.max(8, r.top - S.menu.offsetHeight - 6) + 'px';
     }, '傳送檔案或位置'),
     R.camBtn = canCapture() ? iconBtn('camera', openCamera, '拍照或錄影', 'cam-btn') : null,
+    R.galBtn = iconBtn('image', () => pickFiles('image/*,video/*'), '傳送照片或影片', 'gal-btn'),
     R.input,
     iconBtn('smile', togglePicker, '表情與貼圖'),
     R.sendBtn, R.fileIn);
@@ -1227,6 +1228,7 @@ function updateSendBtn() {
   const empty = !R.input.value.trim();
   // 打字時把相機鈕收起來，輸入框寬一點（像 LINE）
   R.camBtn?.classList.toggle('hidden', !empty);
+  R.galBtn?.classList.toggle('hidden', !empty);
   R.sendBtn.replaceChildren(icon(empty && !S.editing ? 'mic' : S.editing ? 'check' : 'send'));
   R.sendBtn.title = t(empty && !S.editing ? '錄製語音' : '送出');
 }

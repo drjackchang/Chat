@@ -286,3 +286,7 @@ html.vv #root { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); hei
 .msg.pending .bubble { opacity: .6; }
 .msg.pending .meta { flex-direction: row; gap: 6px; align-items: center; }
 .pending-cancel { background: none; border: 0; padding: 0; font: inherit; font-size: 11px; color: var(--muted, #888); text-decoration: underline; cursor: pointer; }
+/* 迴紋針 → Lian 相簿 */
+.album-send-wall { padding: 0; }
+.album-send-back { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; padding: 0 0 10px; cursor: pointer; }
+.album-send-back .icon { width: 18px; height: 18px; }

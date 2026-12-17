@@ -267,7 +267,7 @@ const EN = {
   '{0} 建立了相簿「{1}」，加入 {2} 張照片和影片': '{0} created the album “{1}” with {2} photos and videos', '{0} 建立了相簿「{1}」': '{0} created the album “{1}”',
   '{0} 在相簿「{1}」新增了 {2} 張照片': '{0} added {2} photos to the album “{1}”', '{0} 在相簿「{1}」新增了 {2} 部影片': '{0} added {2} videos to the album “{1}”',
   '{0} 在相簿「{1}」新增了 {2} 張照片和影片': '{0} added {2} photos and videos to the album “{1}”', '{0} 刪除了相簿「{1}」': '{0} deleted the album “{1}”',
-  '{0} 個項目': '{0} items', '{0}・{1} 個項目': '{0} · {1} items', '會一起加入 {0} 個項目': '{0} items will be added', '已加入 {0} 個項目': 'Added {0} items', '加入 {0} 個': 'Add {0}',
+  '{0} 個項目': '{0} items', '{0}・{1} 個項目': '{0} · {1} items', '會一起加入 {0} 個項目': '{0} items will be added', '已加入 {0} 個項目': 'Added {0} items', '加入 {0} 個': 'Add {0}', '傳送 {0} 個': 'Send {0}', 'Lian 相簿': 'Lian albums', '從 Lian 相簿傳送': 'Send from Lian albums', '傳送照片或影片': 'Send photos or videos', '這個相簿是空的': 'This album is empty', '還沒有放了照片的相簿。可以在聊天室資訊 → 相簿建立，或長按聊天裡的照片「存到相簿」。': 'No albums with photos yet. Create one in chat info → Albums, or long-press a photo in a chat and choose “Save to album”.',
   '請輸入相簿名稱': 'Enter an album name', '已建立相簿「{0}」': 'Album “{0}” created', '已存到相簿「{0}」': 'Saved to “{0}”', '分享': 'Share',
   '相簿裡還沒有照片，按「從手機加入」或「從聊天室加入」': 'No photos yet. Tap “Add from device” or “Add from chat”.',
   '要把這個項目從相簿移除嗎？聊天裡的原始訊息不受影響。': 'Remove this from the album? The original message in the chat stays.',
