@@ -15,5 +15,6 @@ class LianBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(LianCallPlugin())
         bridge?.registerPluginInstance(LianFilesPlugin())
+        bridge?.registerPluginInstance(LianSharePlugin())
     }
 }

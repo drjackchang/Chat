@@ -259,6 +259,19 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - 資料庫有使用者 1 的 Android 裝置 token（預覽開啟）。程式設定上三種都符合；還要在手機上實際收一則確認。
 - **部署**：都只改網頁檔，不用重建。NAS 備份在 `/volume1/docker/lian-backups/` 的 `20261212-105712`、`20261212-111841`（退版前）、`20261212-112505`、`20261212-130255`。
 
+### 16. iOS「分享到 Lian」（2026-12-21，Mac mini）
+- **問題**：其他 App 按分享，系統選單裡沒有 Lian。Android 和網頁版已在 `3d32fad` 做好（Android 要裝新 APK），iOS 要另外做「分享延伸功能」。
+- **分享延伸功能**（新 target `ShareExtension`，Bundle ID `com.drjackchang.lian.share`，`ShareExtension/ShareViewController.swift`）：
+  - 支援文字、網址（1 個）、照片、影片、檔案（各最多 20 個）。
+  - 把內容存到 App Group `group.com.drjackchang.lian` 的 `incoming/<隨機>/`，寫 `incoming/pending.json`，再用 `lian://share` 打開 Lian。打不開時顯示「打開 Lian 就能選聊天室傳送」，內容一樣保留。
+  - HEIC 照片轉成 JPEG（品質 0.9），網頁才能壓縮、顯示。
+- **主 App**：`LianSharePlugin.swift`，介面和 Android 的 `LianSharePlugin.java` 一樣（`take`／`read`／`clear`、`shared` 事件），網頁 `share.js` 不用改。App 回到前景時如果有 `pending.json` 就通知網頁。Info.plist 加了 `lian` URL scheme，兩個 target 的 entitlements 都加了 App Group。
+- **模擬器測過**（本機伺服器、測試帳號）：從「照片」分享一張照片（Lian 沒開）→ 自動打開 Lian → 登入後跳出「分享到…」→ 傳到「我的筆記」成功，暫存檔清掉；Lian 在背景時從 Safari 分享網址 → 切回 Lian 直接跳出「分享到…」，網址帶入文字框。
+- **送審前**：
+  - Xcode 用自己的帳號 archive 時，自動簽署會替兩個 Bundle ID 註冊 App Group；第一次如果出現簽署錯誤，到 Signing & Capabilities 按一下修正，或在 Apple Developer 網站幫 `com.drjackchang.lian` 和 `com.drjackchang.lian.share` 勾選 App Groups → `group.com.drjackchang.lian`。
+  - 改版本號或 Build 號時，`App` 和 `ShareExtension` 兩個 target 要改成一樣，否則上傳會被擋。
+  - 真機還沒測。
+
 ---
 
 ## 三、技術架構
