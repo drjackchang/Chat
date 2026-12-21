@@ -19,7 +19,7 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 | 5 | 上架必備功能：刪除帳號、檢舉／封鎖、管理後台、法律頁面 | ✅ 完成 | `a25bd4e` |
 | 6 | 介面改成「紙本文具風」 | ✅ 完成 | `84e6c68`、`7e62e84` |
 | 7 | iOS App 打包（Capacitor + Apple 原生推播） | ✅ 完成，Mac mini 上建置 | `6a91311` |
-| 8 | 送審上架（先用 TestFlight） | 🟡 1.0（Build 5，含來電畫面）已送 App 審查，等待審查中（2026-12-11） | `7af8f33` |
+| 8 | 送審上架（先用 TestFlight） | ✅ 1.0（Build 5）12-11 上架；🟡 1.1（Build 6，分享到 Lian）12-21 送審 | `7af8f33` |
 | 9 | 介面改成「清爽現代風」 | ✅ 完成 | `8620562` |
 | 10 | 三種風格一鍵切換（清爽／霓光／紙本）、改名 Lian、霓光鏈 Icon | ✅ 完成 | 見 git log |
 | 11 | iOS 原生通話外掛 LianCall（聽筒／擴音、距離感測器） | ✅ 完成，真機測試通過 | `3b829fc` |
@@ -271,6 +271,10 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - Xcode 用自己的帳號 archive 時，自動簽署會替兩個 Bundle ID 註冊 App Group；第一次如果出現簽署錯誤，到 Signing & Capabilities 按一下修正，或在 Apple Developer 網站幫 `com.drjackchang.lian` 和 `com.drjackchang.lian.share` 勾選 App Groups → `group.com.drjackchang.lian`。
   - 改版本號或 Build 號時，`App` 和 `ShareExtension` 兩個 target 要改成一樣，否則上傳會被擋。
   - 真機還沒測。
+- **送審 1.1（Build 6）**：
+  - 版本號 1.0 → 1.1、Build 5 → 6（`App`、`ShareExtension` 兩個 target 都改）。用 `xcodebuild archive` 和 `-exportArchive`（app-store-connect、upload）直接上傳，自動簽署已替兩個 Bundle ID 加上 App Group。
+  - App Store Connect：名稱改成「Lian 連」；副標題原本就是「家人朋友的私密聊天與通話」，沒改；關鍵字換成 100 字元的新版本（群組、訊息、視訊……chat、messenger、family、group）；填了「此版本的新增功能」；審查備註補上分享到 Lian 的測試方式；設定通過後自動發佈。
+  - 12-21 下午 3:49 送出，狀態「正在等待審查」。
 
 ---
 
