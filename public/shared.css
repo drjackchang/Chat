@@ -385,3 +385,29 @@ html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
 .share-chat.on .share-check { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
 .share-check svg { width: 14px; height: 14px; }
 .share-foot { display: flex; justify-content: flex-end; }
+
+/* ───── 左邊緣右滑返回（swipeback.js） ───── */
+.swipe-arrow { position: fixed; left: 0; top: 0; z-index: 9999; width: 44px; height: 44px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; pointer-events: none;
+  background: var(--card); color: var(--muted); box-shadow: var(--shadow); transition: color .15s; }
+.swipe-arrow.ready { color: var(--accent); }
+@media (max-width: 760px) {
+  /* 拖動聊天畫面時，底下露出聊天列表和分頁列，越拉越亮 */
+  .shell.in-chat.edge-peek .side, .shell.in-chat.edge-peek .rail { display: flex; }
+  .shell.in-chat.edge-peek .side { filter: brightness(calc(.82 + .18 * var(--peek, 0))); }
+  .shell.in-chat.edge-peek .main { box-shadow: -10px 0 28px rgba(0, 0, 0, .22); will-change: transform; }
+}
+
+/* ───── 聊天室背景（chatbg.js） ───── */
+.main.has-bg .messages { background: none; }
+.main.has-bg .msg .sender, .main.has-bg .msg .meta, .main.has-bg .typing-ind { text-shadow: 0 0 3px var(--bg), 0 0 8px var(--bg); }
+.main.has-bg .sys { width: fit-content; padding: 4px 12px; border-radius: 12px; background: color-mix(in srgb, var(--card) 88%, transparent); }
+.main.bg-dark .msg .sender, .main.bg-dark .msg .meta, .main.bg-dark .typing-ind { color: rgba(255, 255, 255, .88); text-shadow: 0 1px 3px rgba(0, 0, 0, .55); }
+.main.bg-dark .msg .meta .read { color: #fff; }
+.bg-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 10px; }
+.bg-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: .8em; cursor: pointer; }
+.bg-tile .sw { width: 100%; aspect-ratio: 3 / 4; border-radius: 12px; border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--card); }
+.bg-tile .sw svg { width: 26px; height: 26px; }
+.bg-tile.on .sw { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.bg-all { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: .9em; cursor: pointer; }
+.bg-note { margin: 8px 0 0; color: var(--muted); font-size: .8em; }

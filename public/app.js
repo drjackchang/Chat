@@ -764,6 +764,7 @@ function closeChat() {
   S.active = null; S.showInfo = false;
   R.shell.classList.remove('in-chat');
   R.info.classList.add('hidden');
+  if (typeof ChatBg !== 'undefined') ChatBg.clear();
   if (S.view === 'people') showNetworkInMain(); else renderWelcome();
   renderChatList();
 }
@@ -899,6 +900,7 @@ function renderMain() {
   renderChatHeader();
   if (R.input?.value) { autoGrow(); updateSendBtn(); }
   renderMessages({ keep: 'bottom' });
+  if (typeof ChatBg !== 'undefined' && chat) ChatBg.apply(R.main, chat.id);
 }
 function renderChatHeader() {
   const chat = S.chats.get(S.active);
@@ -1586,6 +1588,7 @@ async function renderInfo() {
       chat.type !== 'note' ? infoAction(chat.muted ? '已靜音' : '通知', chat.muted ? 'bellOff' : 'bell', chat.muted, () => patchChat(chat.id, { muted: !chat.muted })) : null,
       chat.type === 'direct' ? infoAction('人脈卡', 'idcard', false, () => contactCard(otherMember(chat).id)) : null,
       infoAction('搜尋', 'search', false, toggleSearch),
+      typeof ChatBg !== 'undefined' ? infoAction('背景', 'image', false, () => ChatBg.open(chat)) : null,
       chat.type === 'group' ? infoAction('邀請', 'userPlus', false, () => addMembersModal(chat)) : null,
       chat.type === 'group' ? infoAction('改名', 'edit', false, () => renameGroup(chat)) : null),
     chat.type === 'group' ? [
