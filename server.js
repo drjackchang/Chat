@@ -12,6 +12,7 @@ const { DatabaseSync } = require('node:sqlite');
 const webpush = require('web-push');
 const apns = require('./apns');
 const fcm = require('./fcm');
+const linkPreview = require('./linkpreview');
 
 // ───────────────────────── 設定 ─────────────────────────
 const PORT = Number(process.env.PORT) || 3000;
@@ -226,6 +227,7 @@ CREATE TABLE IF NOT EXISTS message_tags (
 );
 CREATE INDEX IF NOT EXISTS idx_tags_chat ON message_tags(chat_id, tag);
 CREATE INDEX IF NOT EXISTS idx_tags_tag ON message_tags(tag);
+CREATE TABLE IF NOT EXISTS link_previews (url TEXT PRIMARY KEY, data TEXT, fetched_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS stickers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1657,6 +1659,65 @@ route('DELETE', '/api/stickers/:id', ({ user, params }) => {
   return { ok: true };
 });
 
+// ── 網址預覽（linkpreview.js）：結果存 24 小時（抓不到的存 1 小時），同一個網址同時只抓一次
+const LINK_KEY = crypto.randomBytes(32);
+const linkSig = (u) => crypto.createHmac('sha256', LINK_KEY).update(u).digest('base64url').slice(0, 32);
+const linkInflight = new Map();
+const linkRate = new Map();
+setInterval(() => {
+  linkRate.clear();
+  q('DELETE FROM link_previews WHERE fetched_at < ?').run(now() - 7 * 86400e3);
+}, 60e3).unref();
+function previewOut(d) {
+  if (!d) return { preview: null };
+  const image = d.image ? `/link-image?u=${encodeURIComponent(d.image)}&s=${linkSig(d.image)}` : null;
+  return { preview: { url: d.url, title: d.title, description: d.description, siteName: d.siteName, image } };
+}
+route('GET', '/api/link-preview', async ({ user, query }) => {
+  const u = linkPreview.checkUrl(String(query.get('url') || '').slice(0, 2000));
+  if (!u) return { preview: null };
+  const key = u.href;
+  const row = q('SELECT data, fetched_at FROM link_previews WHERE url = ?').get(key);
+  if (row) {
+    const d = row.data ? JSON.parse(row.data) : null;
+    if (now() - row.fetched_at < (d ? 86400e3 : 3600e3)) return previewOut(d);
+  }
+  const n = (linkRate.get(user.id) || 0) + 1;
+  linkRate.set(user.id, n);
+  if (n > 40) return { preview: null };
+  let job = linkInflight.get(key);
+  if (!job) {
+    job = linkPreview.fetchPreview(key)
+      .then((d) => (d.title || d.image || d.description ? d : null), () => null)
+      .then((d) => { q('INSERT OR REPLACE INTO link_previews (url, data, fetched_at) VALUES (?, ?, ?)').run(key, d ? JSON.stringify(d) : null, now()); return d; })
+      .finally(() => linkInflight.delete(key));
+    linkInflight.set(key, job);
+  }
+  return previewOut(await job);
+});
+// 預覽圖轉送：只有伺服器簽過名的網址才轉（<img> 帶不了登入 token，所以改用簽名）
+const linkImgCache = new Map();
+async function serveLinkImage(res, url) {
+  const u = String(url.searchParams.get('u') || '');
+  const sig = String(url.searchParams.get('s') || '');
+  const want = linkSig(u);
+  if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) fail(404, 'Not found');
+  let img = linkImgCache.get(u);
+  if (!img) {
+    try { img = await linkPreview.fetchImage(u); } catch { fail(404, 'Not found'); }
+    linkImgCache.set(u, img);
+    if (linkImgCache.size > 60) linkImgCache.delete(linkImgCache.keys().next().value);
+  }
+  res.writeHead(200, {
+    'Content-Type': img.type, 'Content-Length': img.body.length, 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'public, max-age=86400',
+  });
+  res.end(img.body);
+}
+
+// 從其他 App 分享進來但 Service Worker 還沒裝好時，直接打開 App
+route('POST', '/share-target', ({ req, res }) => { req.resume(); res.writeHead(303, { Location: '/' }); res.end(); }, { auth: false, raw: true });
+
 // ── 上傳
 route('POST', '/api/upload', ({ req }) => new Promise((resolve, reject) => {
   const len = Number(req.headers['content-length'] || 0);
@@ -1761,6 +1822,7 @@ const server = http.createServer(async (req, res) => {
       fail(404, '找不到此 API');
     }
     if (url.pathname.startsWith('/uploads/')) return serveUpload(req, res, url.pathname);
+    if (url.pathname === '/link-image' && req.method === 'GET') return await serveLinkImage(res, url);
     return serveStatic(res, url.pathname);
   } catch (e) {
     if (res.headersSent) return res.end();

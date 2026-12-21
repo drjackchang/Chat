@@ -2,7 +2,7 @@
   Lian：一鍵把伺服器部署到 Synology NAS
   ------------------------------------------------------------
   做的事：
-    1. 把伺服器需要的檔案（server.js、apns.js、fcm.js、package*.json、Dockerfile、.dockerignore、public/）打包
+    1. 把伺服器需要的檔案（server.js、apns.js、fcm.js、linkpreview.js、package*.json、Dockerfile、.dockerignore、public/）打包
     2. 用 SSH 傳到 NAS 的 /volume1/docker/lian（不會動 data/、.env、compose.yaml）
     3. 在 NAS 上執行 scripts/nas-rebuild.sh：重新建置映像檔並重啟 lian 專案（等同 Container Manager 的「建置 → 啟動」）
     4. 確認網站有回應
@@ -75,7 +75,7 @@ $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 $target = "$($cfg.user)@$($cfg.host)"
 $sshOpts = @('-p', "$($cfg.port)", '-o', 'ConnectTimeout=10')
 
-$files = @('server.js', 'apns.js', 'fcm.js', 'package.json', 'package-lock.json', 'Dockerfile', '.dockerignore', 'public', 'scripts/nas-rebuild.sh')
+$files = @('server.js', 'apns.js', 'fcm.js', 'linkpreview.js', 'package.json', 'package-lock.json', 'Dockerfile', '.dockerignore', 'public', 'scripts/nas-rebuild.sh')
 
 # ── Git 檢查：iOS（Mac）和 Android（Windows）兩邊都會部署，只允許部署「和 GitHub 最新版完全一樣」的程式，
 #    避免從沒 pull 的資料夾部署，把對方已上線的修改蓋回舊版

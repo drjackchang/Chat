@@ -1,6 +1,6 @@
 // Lian Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'lian-v56';
-const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/i18n.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/bgremove.js', '/stickers.js', '/location.js', '/albums.js', '/tags.js', '/qr.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'lian-v58';
+const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/i18n.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/bgremove.js', '/stickers.js', '/location.js', '/albums.js', '/tags.js', '/share.js', '/qr.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -11,6 +11,24 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  // 從其他 App 分享進來（manifest 的 share_target）：先收進快取，再打開 App 讓使用者選聊天室
+  if (e.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share-target') {
+    e.respondWith((async () => {
+      try {
+        const fd = await e.request.formData();
+        await caches.delete('lian-share');
+        const c = await caches.open('lian-share');
+        const files = fd.getAll('files').filter((f) => f && typeof f !== 'string' && f.size);
+        for (let i = 0; i < files.length; i++) {
+          await c.put('/__share/file/' + i, new Response(files[i], { headers: { 'content-type': files[i].type || 'application/octet-stream', 'x-name': encodeURIComponent(files[i].name || 'file') } }));
+        }
+        const meta = { title: fd.get('title') || '', text: fd.get('text') || '', url: fd.get('url') || '', files: files.length };
+        await c.put('/__share/meta', new Response(JSON.stringify(meta), { headers: { 'content-type': 'application/json' } }));
+      } catch { /* 收不到就只打開 App */ }
+      return Response.redirect('/?share=1', 303);
+    })());
+    return;
+  }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/') || url.pathname.startsWith('/vendor/') || url.pathname === '/ws') return;
   e.respondWith(

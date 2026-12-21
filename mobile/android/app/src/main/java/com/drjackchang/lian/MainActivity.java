@@ -31,8 +31,10 @@ public class MainActivity extends BridgeActivity {
         // 自訂外掛要在 super.onCreate 之前註冊（docs/NATIVE-CALLS.md）
         registerPlugin(LianCallPlugin.class);
         registerPlugin(LianFilesPlugin.class);
+        registerPlugin(LianSharePlugin.class);
         showOverLockIfAnswering(getIntent());
         super.onCreate(savedInstanceState);
+        LianSharePlugin.accept(this, getIntent());
         EdgeToEdge.enable(this);
         // 沿用 Capacitor 的 WebChromeClient（相機、麥克風、定位權限照舊），只改「選照片、影片」
         getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
@@ -80,6 +82,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         showOverLockIfAnswering(intent);
+        LianSharePlugin.accept(this, intent);
         super.onNewIntent(intent);
     }
 

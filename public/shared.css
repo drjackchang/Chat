@@ -354,3 +354,34 @@ html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
 .tag-in span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-in em { font-style: normal; color: var(--muted); }
 .tags-empty p { margin: 6px 0; }
+
+/* ── 網址預覽卡片 */
+.link-slot:empty { display: none; }
+.link-card { display: block; width: min(300px, 68vw); margin-top: 4px; border-radius: 14px; overflow: hidden; background: var(--card, var(--panel)); border: 1px solid var(--border); color: inherit; text-decoration: none; }
+.msg.mine .link-slot { display: flex; justify-content: flex-end; }
+.link-card:hover { background: var(--hover); }
+.link-img { aspect-ratio: 1.91 / 1; background: var(--hover); overflow: hidden; }
+.link-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.link-txt { padding: 8px 11px 9px; display: flex; flex-direction: column; gap: 2px; }
+.link-title { font-weight: 700; font-size: .92em; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.link-desc { font-size: .8em; color: var(--muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.link-site { font-size: .74em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 從其他 App 分享進來 */
+.share-modal { width: min(460px, 100%); }
+.share-body { display: flex; flex-direction: column; gap: 10px; }
+.share-files { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.share-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; flex: none; }
+.share-file { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .85em; flex: none; max-width: 220px; }
+.share-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-text { resize: vertical; min-height: 60px; font: inherit; }
+.share-search { margin: 0; }
+.share-list { display: flex; flex-direction: column; max-height: min(44vh, 360px); overflow-y: auto; margin: 0 -6px; }
+.share-chat { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 7px 8px; border-radius: 12px; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.share-chat:hover { background: var(--hover); }
+.share-chat.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.share-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.share-check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); display: grid; place-items: center; flex: none; }
+.share-chat.on .share-check { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.share-check svg { width: 14px; height: 14px; }
+.share-foot { display: flex; justify-content: flex-end; }

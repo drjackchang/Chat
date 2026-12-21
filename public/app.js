@@ -291,6 +291,7 @@ async function startApp() {
   openChatFromUrl();
   openQrFromUrl();
   openPendingNativeChat();
+  checkIncomingShare();
   syncPush();
 }
 async function loadChats() {
@@ -1032,6 +1033,42 @@ function linkify(text) {
   return frag;
 }
 
+// ── 網址預覽卡片：文字訊息裡的第一個網址，由伺服器抓標題、說明、縮圖（同一個網址只問一次）
+const LINK_RE = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'」』）]/;
+const linkCache = new Map();
+function getPreview(url) {
+  let p = linkCache.get(url);
+  if (!p) {
+    p = api('GET', '/api/link-preview?url=' + encodeURIComponent(url)).then((r) => r.preview, () => null);
+    p.then((v) => { p.value = v; p.done = true; });
+    linkCache.set(url, p);
+  }
+  return p;
+}
+function linkCard(m) {
+  if (m.type !== 'text' || m.deleted) return null;
+  const url = LINK_RE.exec(m.text || '')?.[0];
+  if (!url) return null;
+  const slot = h('div', { class: 'link-slot' });
+  const fill = (d) => {
+    if (!d || !(d.title || d.image)) return;
+    const list = R.msgList;
+    const atBottom = list && list.contains(slot) && list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    const img = d.image ? h('img', { src: d.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null;
+    if (img) img.onerror = () => img.parentNode?.remove();
+    slot.replaceChildren(h('a', { class: 'link-card', href: url, target: '_blank', rel: 'noopener noreferrer' },
+      img ? h('div', { class: 'link-img' }, img) : null,
+      h('div', { class: 'link-txt' },
+        d.title ? h('div', { class: 'link-title' }, d.title) : null,
+        d.description ? h('div', { class: 'link-desc' }, d.description) : null,
+        h('div', { class: 'link-site' }, d.siteName || new URL(url).hostname))));
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  };
+  const p = getPreview(url);
+  if (p.done) fill(p.value); else p.then(fill);
+  return slot;
+}
+
 function msgEl(m, prev, chat) {
   if (m.type === 'system') return h('div', { class: 'sys', 'data-id': m.id }, m.text);
   const mine = m.senderId === S.me.id;
@@ -1106,7 +1143,7 @@ function msgEl(m, prev, chat) {
     showAv ? h('div', { class: 'av-col' }, grouped ? null : h('div', { style: { cursor: 'pointer' }, onclick: () => profileModal(u) }, avatar(u.avatar, u.displayName, u.id, 34))) : null,
     h('div', { class: 'body' },
       showAv && !grouped ? h('div', { class: 'sender' }, u.displayName) : null,
-      line, tagChips(m), reacts));
+      line, linkCard(m), tagChips(m), reacts));
 }
 const a = (m) => m.attachment || {};
 function quoteEl(r) {
