@@ -286,6 +286,9 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
   - 可以從相簿選照片，或選 8 種內建背景（晴空、薄荷、蜜桃、紫藤、奶茶、夜空、森林、點點），或「不使用」。勾「套用到所有聊天室」會清掉各聊天室自己的設定，統一用這個。
   - 只存在這台裝置的 IndexedDB（像 LINE），不上傳伺服器，對方看不到；以使用者 ID 區分，同一台裝置換帳號不會混在一起。
   - 照片縮到長邊 1800px、存成 JPEG；算平均亮度，深色背景的時間、名字改成白字。背景畫在整個聊天區（`.main`），手機頂端狀態列那段維持標題列的顏色。
+- **狀態列圖示顏色**（要裝新版 App 才有效）：原本跟著手機的深淺色模式，手機是深色、Lian 用淺色主題時，時間、訊號變白色看不到。新增原生外掛 `LianUi.setBars({ dark, followSystem })`（Android `LianUiPlugin.java`：`setAppearanceLightStatusBars`／`NavigationBars`；iOS 寫在 `CapacitorView.swift`：設定視窗的 `overrideUserInterfaceStyle`，主題「跟隨系統」時不指定）。網頁 `applySettings()` 每次套用主題時呼叫 `setNativeBars()`；舊版 App 沒有這個外掛就略過。
+- **關掉網頁縮放**：viewport 加 `maximum-scale=1, user-scalable=no`，`html { touch-action: manipulation }` 關掉點兩下放大。iOS 兩指放大後縮不回來、點輸入框自動放大的問題一起解決；看大圖的縮放是自己寫的，不受影響。
+- 模擬器測過：手機深色、Lian 淺色 → 狀態列變深色字；兩指撐開不會放大；點輸入框不會放大。Android 外掛還沒編譯（這台 Mac 沒有 Android SDK），要在 MSI 建置。
 - **模擬器測過**（本機伺服器、測試帳號）：右滑關閉聊天室、短滑彈回、資訊欄開著時右滑只關資訊欄；選「夜空」和相簿照片當背景，重開 App 後還在，關閉聊天室後列表不受影響。真機、Android、霓虹和紙張主題還沒測。
 
 ---

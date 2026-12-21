@@ -212,3 +212,15 @@ function openPendingNativeChat() {
   const id = pendingNativeChat; pendingNativeChat = 0;
   (S.chats.has(id) ? Promise.resolve() : loadChats()).then(() => S.chats.has(id) && openChat(id));
 }
+
+/** 狀態列、底部導覽列的圖示顏色跟著 Lian 的主題（深色主題用白色圖示，淺色主題用深色圖示）。
+ *  followSystem：主題設「跟隨系統」時，iOS 不強制，交給系統（不然網頁就收不到系統深淺色的變化）。
+ *  舊版 App 沒有這個外掛，呼叫會被略過。 */
+let lastBars = '';
+function setNativeBars(dark, followSystem) {
+  const p = NATIVE && nativePlugin('LianUi');
+  const key = `${dark}|${followSystem}`;
+  if (!p?.setBars || key === lastBars) return;
+  lastBars = key;
+  p.setBars({ dark: !!dark, followSystem: !!followSystem }).catch(() => { lastBars = ''; });
+}

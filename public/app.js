@@ -220,6 +220,8 @@ function applySettings() {
   root.style.setProperty('--accent', st.id === 'neon' ? th.a : dark ? th.d : th.a);
   root.style.setProperty('--accent2', st.id === 'neon' ? th.b : 'var(--accent)');
   $('meta[name="theme-color"]')?.setAttribute('content', st.bg[dark ? 1 : 0]);
+  // App：狀態列（時間、電量）和底部導覽列的圖示顏色跟著 Lian 的主題，不然手機是深色模式、Lian 用淺色時圖示會變白色看不到
+  if (typeof setNativeBars === 'function') setNativeBars(dark, S.settings.theme === 'auto');
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 

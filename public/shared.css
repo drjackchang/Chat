@@ -411,3 +411,6 @@ html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
 .bg-tile.on .sw { outline: 2.5px solid var(--accent); outline-offset: 2px; }
 .bg-all { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: .9em; cursor: pointer; }
 .bg-note { margin: 8px 0 0; color: var(--muted); font-size: .8em; }
+
+/* 不要點兩下放大（iOS 放大後很難縮回來）；兩指縮放由 index.html 的 viewport 關掉。看大圖有自己的縮放 */
+html { touch-action: manipulation; }
