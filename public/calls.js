@@ -362,7 +362,7 @@ function attachRemote() {
   // 視訊通話的聲音跟著 <video> 播；語音通話用 <audio>（只用一個，避免聲音重複）
   const el = c.video ? c.els.remoteV : c.els.remoteA;
   if (el.srcObject !== c.remote) el.srcObject = c.remote;
-  el.play?.().catch(() => {});
+  el.play?.().catch((e) => { if (e?.name !== 'AbortError') step(c, '音訊播放失敗 ' + (e?.name || e)); });
   if (c.video && c.remote.getVideoTracks().length && !c.ui.classList.contains('has-remote')) {
     c.ui.classList.add('has-remote');
     // 自己的畫面從全螢幕背景縮到右上角，版面變了要重新接上，iOS 才不會變透明方框
@@ -470,7 +470,27 @@ async function sampleCallStats(c) {
       loss: recv + lost ? Math.round((lost / (recv + lost)) * 1000) / 10 : 0, jitter, buffer,
     };
     wsSend({ type: 'call_stats', callId: c.id, stats });
+    audioLevelDiag(c, st);
   } catch { /* ignore */ }
+}
+
+// 查「接通但沒聲音」：這段時間麥克風有沒有收到音、對方傳來的有沒有聲音、播放器有沒有在播。
+// 只記音量數字，不含通話內容；跟著「通話步驟」送到伺服器日誌
+function audioLevelDiag(c, st) {
+  const now = { mic: null, recv: null, sent: 0, got: 0 };
+  st.forEach((r) => {
+    if (r.kind !== 'audio') return;
+    if (r.type === 'media-source') now.mic = r.totalAudioEnergy ?? null;
+    if (r.type === 'inbound-rtp') { now.recv = r.totalAudioEnergy ?? null; now.got = r.packetsReceived || 0; }
+    if (r.type === 'outbound-rtp') now.sent = r.packetsSent || 0;
+  });
+  const old = c.audioPrev || { mic: 0, recv: 0, sent: 0, got: 0 };
+  c.audioPrev = now;
+  const vol = (k) => (now[k] == null ? '?' : (now[k] - (old[k] || 0)).toExponential(1));
+  const el = c.video ? c.els.remoteV : c.els.remoteA;
+  const mic = c.local?.getAudioTracks()[0], rem = c.remote?.getAudioTracks()[0];
+  const state = (tr) => (!tr ? '無' : tr.readyState !== 'live' ? '已停' : tr.muted ? '被系統靜音' : tr.enabled ? '開' : '關');
+  step(c, `音訊量 麥克風${state(mic)} ${vol('mic')} 送${now.sent - old.sent}｜對方${state(rem)} ${vol('recv')} 收${now.got - old.got}｜播放${el.paused ? '停' : '中'} ${Math.round(el.currentTime)}s`);
 }
 
 function renderCallUI() {
