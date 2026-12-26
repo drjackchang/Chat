@@ -154,6 +154,31 @@ function onCallActive(c) {
   setTimeout(() => sampleCallStats(c), 4000);
   c.statsTimer = setInterval(() => sampleCallStats(c), 15000);
   if (nativeCall()) nativeCallStart(c); else detectOutputs(c);
+  if (nativeCall() && !ANDROID) [1500, 4500, 8000].forEach((ms) => setTimeout(() => reviveMic(c), ms));
+}
+// iPhone：系統來電畫面（CallKit）接手音訊時可能打斷麥克風。沒有送出封包就重新取得麥克風換上去
+async function reviveMic(c) {
+  const live = () => CALL.cur === c && c.state === 'active' && !!c.pc;
+  if (!live() || c.reviving) return;
+  c.reviving = true;
+  try {
+    let sent = 0;
+    (await c.pc.getStats()).forEach((x) => { if (x.type === 'outbound-rtp' && x.kind === 'audio') sent = x.packetsSent || 0; });
+    const old = c.local?.getAudioTracks()[0];
+    const stuck = sent === (c.micSent || 0) || !old || old.readyState !== 'live' || old.muted;
+    c.micSent = sent;
+    if (!stuck || !live()) return;
+    step(c, `音訊：麥克風沒有送出聲音（${sent}），重新取得`);
+    const fresh = (await getMedia(false)).getAudioTracks()[0];
+    const sender = c.pc.getSenders().find((x) => x.track?.kind === 'audio');
+    if (!live() || !sender) { fresh.stop(); return; }
+    fresh.enabled = c.micOn !== false;
+    await sender.replaceTrack(fresh);
+    if (old) { c.local.removeTrack(old); old.stop(); }
+    c.local.addTrack(fresh);
+    attachRemote();
+    step(c, '音訊：麥克風已重新取得');
+  } catch (e) { step(c, '音訊：重新取得麥克風失敗 ' + (e?.name || e)); } finally { c.reviving = false; }
 }
 const candType = (line) => (/ typ (\w+)/.exec(line || '') || [])[1] || '?';
 // 連線失敗：告訴伺服器卡在哪裡（記在 NAS 日誌），方便判斷是網路擋住還是程式問題
@@ -380,6 +405,9 @@ function nativeCallStart(c) {
   const N = nativeCall();
   if (!N || c.nativeStarted) return;
   c.nativeStarted = true;
+  // iPhone：外掛的 start() 會在 App 這邊啟用 audio session，和 WKWebView 自己的搶，
+  // 真機上出現過接通後麥克風一個封包都沒送出、兩邊都沒聲音。音訊改由 WKWebView 自己管理
+  if (!ANDROID) { step(c, '音訊由 WebKit 管理'); detectOutputs(c); return; }
   if (!CALL.routeListener) {
     CALL.routeListener = true;
     N.addListener?.('routeChange', ({ route }) => { step(CALL.cur, '音訊改走 ' + route); nativeAudioDiag(CALL.cur); if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
