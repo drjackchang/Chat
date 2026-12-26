@@ -82,8 +82,8 @@ async function acceptCall() {
   c.state = 'connecting'; renderCallUI();
   step(c, '按接聽');
   if (CALL.ck.answer === c.id) CALL.ck.answer = '';
-  if (!ANDROID) nativeCall()?.callAccepted?.({ callId: c.id }).catch?.(() => {}); // iOS：系統畫面同步成「通話中」
-  try { c.local = await getMedia(c.video); } catch (e) {
+  try { c.local = nativeCall() && !ANDROID ? await answerMediaIOS(c) : await getMedia(c.video); } catch (e) {
+    if (CALL.cur !== c) return;
     step(c, '麥克風失敗 ' + (e?.name || e));
     toast(mediaError(e, c.video), 6000);
     wsSend({ type: 'call_reject', callId: c.id }); return endCallLocal();
@@ -94,6 +94,25 @@ async function acceptCall() {
   try { await createPeer(c); } catch (e) { step(c, '建立連線失敗 ' + (e?.message || e)); return callFailed(c, 'peer-error'); }
   wsSend({ type: 'call_accept', callId: c.id });
   step(c, '送出接聽');
+}
+// iPhone 接聽：系統來電畫面（CallKit）通話中會占住音訊，WKWebView 拿不到麥克風也播不出聲音，
+// 所以系統畫面只負責響鈴。等 App 回到前景、收掉系統通話後，再取得麥克風；音訊還沒放開就多試幾次
+async function answerMediaIOS(c) {
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const gone = () => { if (CALL.cur !== c) throw new Error('call-ended'); };
+  if (document.hidden) {
+    step(c, '等 App 回到前景');
+    while (document.hidden) { await wait(300); gone(); }
+  }
+  await nativeCall().callEnded?.({ callId: c.id })?.catch?.(() => {});
+  step(c, '音訊：已收掉系統來電畫面');
+  for (let i = 1; ; i++) {
+    await wait(i === 1 ? 400 : 800); gone();
+    try { return await getMedia(c.video); } catch (e) {
+      step(c, `音訊：第 ${i} 次取得麥克風失敗 ${e?.name || e}`);
+      if (i >= 4) throw e;
+    }
+  }
 }
 function declineCall() {
   const c = CALL.cur;
@@ -431,8 +450,11 @@ function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(()
   const cur = (id) => (CALL.cur && CALL.cur.id === id ? CALL.cur : null);
   N.addListener('callIncoming', ({ callId }) => {
     if (!callId) return;
+    const c = cur(callId);
+    // 已經在 App 裡接聽，推播才到：立刻收掉系統畫面，免得它搶走通話的聲音
+    if (c && c.state !== 'incoming') { N.callEnded?.({ callId }).catch?.(() => {}); return; }
     CALL.ck.incoming.add(callId);
-    if (cur(callId)?.state === 'incoming') stopTone();
+    if (c) stopTone();
   });
   // 還沒收到邀請：App 回到前景、WebSocket 連上後伺服器會重送 call_invite，那時自動接聽
   N.addListener('callAnswer', ({ callId }) => {
@@ -456,11 +478,13 @@ function nativeCallEnd(c) { if (c?.nativeStarted) nativeCall()?.end().catch?.(()
 // ── 擴音／聽筒：只有瀏覽器能選擇輸出裝置時才顯示（多數手機瀏覽器不行，聲音由系統決定）
 async function detectOutputs(c) {
   const el = c.video ? c.els?.remoteV : c.els?.remoteA;
-  if (!el?.setSinkId || !navigator.mediaDevices?.enumerateDevices) return;
+  if (!el?.setSinkId || !navigator.mediaDevices?.enumerateDevices) { if (nativeCall()) step(c, '音訊輸出：不支援切換'); return; }
   try {
     const outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId);
-    const ear = outs.find((d) => /earpiece|receiver|handset|聽筒/i.test(d.label));
-    const spk = outs.find((d) => /speaker|揚聲|擴音/i.test(d.label));
+    const ear = outs.find((d) => /earpiece|receiver|handset|聽筒|接收器|受話/i.test(d.label));
+    // iPhone 通話預設就是擴音，清單裡沒有列出喇叭時用系統預設（空字串）代表擴音
+    const spk = outs.find((d) => d !== ear && /speaker|揚聲|擴音|喇叭/i.test(d.label)) || (nativeCall() && !ANDROID ? { deviceId: '' } : null);
+    if (nativeCall()) step(c, '音訊輸出：' + (outs.map((d) => d.label || '未命名').join('、') || '無法選擇').slice(0, 90));
     if (ear && spk) { c.outputs = [ear, spk]; c.speaker = !c.video ? false : true; await el.setSinkId((c.speaker ? spk : ear).deviceId); renderCallUI(); }
   } catch { /* 不支援就不顯示 */ }
 }
