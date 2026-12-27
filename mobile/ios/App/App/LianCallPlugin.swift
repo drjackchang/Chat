@@ -6,6 +6,7 @@ import Capacitor
 /// 通話音訊外掛（規格見 docs/NATIVE-CALLS.md）
 /// - start({ video })：切成通話模式。語音 → 聽筒＋距離感測器；視訊 → 擴音
 /// - setRoute({ route: 'earpiece' | 'speaker' })：切換輸出
+/// - proximity({ enabled })：只開關距離感測器（貼近耳朵關螢幕），完全不碰音訊
 /// - end()：恢復一般音訊模式（重複呼叫不會出錯）
 /// - 事件 routeChange { route }：插拔耳機、藍牙連線變化時通知網頁
 ///
@@ -24,6 +25,7 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRoute", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "proximity", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "voipToken", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pendingAnswer", returnType: CAPPluginReturnPromise),
@@ -94,6 +96,16 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
             let actual = self.currentRoute()
             self.lastReported = actual
             call.resolve(["route": actual])
+        }
+    }
+
+    /// 通話音訊由 WKWebView 自己管理時用這個，不能呼叫 start()：它會啟用 audio session，通話會沒聲音
+    @objc func proximity(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        DispatchQueue.main.async {
+            UIDevice.current.isProximityMonitoringEnabled = enabled
+            // 沒有感測器的裝置設成 true 之後仍然是 false
+            call.resolve(["enabled": UIDevice.current.isProximityMonitoringEnabled])
         }
     }
 

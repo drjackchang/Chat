@@ -426,13 +426,20 @@ function nativeCallStart(c) {
   c.nativeStarted = true;
   // iPhone：外掛的 start() 會在 App 這邊啟用 audio session，和 WKWebView 自己的搶，
   // 真機上出現過接通後麥克風一個封包都沒送出、兩邊都沒聲音。音訊改由 WKWebView 自己管理
-  if (!ANDROID) { step(c, '音訊由 WebKit 管理'); detectOutputs(c); return; }
+  if (!ANDROID) { step(c, '音訊由 WebKit 管理'); iosProximity(c); detectOutputs(c); return; }
   if (!CALL.routeListener) {
     CALL.routeListener = true;
     N.addListener?.('routeChange', ({ route }) => { step(CALL.cur, '音訊改走 ' + route); nativeAudioDiag(CALL.cur); if (CALL.cur?.nativeStarted && route) { CALL.cur.nativeRoute = route; renderCallUI(); } });
   }
   step(c, '原生音訊開始');
   N.start({ video: !!c.video }).then((r) => { step(c, '音訊走 ' + (r?.route || '?')); nativeAudioDiag(c); setTimeout(() => nativeAudioDiag(c), 3000); if (CALL.cur === c) { c.nativeRoute = r?.route || (c.video ? 'speaker' : 'earpiece'); renderCallUI(); } }).catch((e) => step(c, '原生音訊失敗 ' + (e?.message || e)));
+}
+// iPhone 貼近耳朵自動關螢幕：語音通話而且沒有切到擴音時開啟。通話結束時由 end() 關掉
+// 要新版 iOS App 才有 proximity()，舊版沒有這個方法就略過
+function iosProximity(c) {
+  if (ANDROID || !c?.nativeStarted || CALL.cur !== c) return;
+  const enabled = !c.video && !(c.outputs && c.speaker);
+  nativeCall()?.proximity?.({ enabled }).then?.((r) => step(c, '距離感測器 ' + (r?.enabled ? '開' : '關'))).catch?.(() => {});
 }
 // 新版 Android App 才有 diag()：目前的通訊裝置、可用裝置、音訊模式、通話音量
 function nativeAudioDiag(c) {
@@ -499,6 +506,7 @@ async function toggleSpeaker() {
   c.speaker = !c.speaker;
   const el = c.video ? c.els.remoteV : c.els.remoteA;
   try { await el.setSinkId(c.outputs[c.speaker ? 1 : 0].deviceId); } catch { c.speaker = !c.speaker; }
+  iosProximity(c);
   renderCallUI();
 }
 // ── 通話品質：定期回報給伺服器（直連或轉接、延遲、掉包），寫在 NAS 日誌方便判斷

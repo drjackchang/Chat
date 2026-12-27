@@ -16,6 +16,7 @@
 |---|---|---|---|---|
 | `start` | `{ video: boolean }` | `{ route }` | 接聽或對方接起、開始建立連線時 | 把音訊切成通話模式。語音 → 聽筒並開啟距離感測器；視訊 → 擴音。回傳實際的路徑 |
 | `setRoute` | `{ route: 'earpiece' \| 'speaker' }` | `{ route }` | 使用者按切換鈕 | 切換輸出。有藍牙或耳機時，`earpiece` 可以改走藍牙或耳機，並回傳實際的路徑 |
+| `proximity`（iOS） | `{ enabled: boolean }` | `{ enabled }` | 語音通話接通、切換聽筒／擴音時 | 只開關距離感測器，不碰音訊。iOS 網頁不再呼叫 `start`（會和 WKWebView 搶 audio session，通話沒聲音） |
 | `end` | — | — | 通話結束（任何原因） | 恢復一般音訊模式、關閉距離感測器。重複呼叫不能出錯 |
 
 事件 `routeChange`，資料是 `{ route }`：插拔耳機、連上或斷開藍牙時通知網頁，讓按鈕文字跟著變。
