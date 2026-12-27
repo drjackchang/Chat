@@ -18,7 +18,7 @@ function loadStickers(force) {
 function hasSticker(url) { return !!STK.list?.some((s) => s.url === url); }
 
 function stickerAttachment(st) {
-  const mime = /\.webp$/.test(st.url) ? 'image/webp' : /\.png$/.test(st.url) ? 'image/png' : 'image/jpeg';
+  const mime = /\.webp$/.test(st.url) ? 'image/webp' : /\.png$/.test(st.url) ? 'image/png' : /\.gif$/.test(st.url) ? 'image/gif' : 'image/jpeg';
   return { url: st.url, name: 'sticker' + (st.url.match(/\.[a-z0-9]+$/)?.[0] || ''), size: 0, mime, w: st.w || STK_SIZE, h: st.h || STK_SIZE };
 }
 function sendCustomSticker(st) {
@@ -51,6 +51,8 @@ function stickerPickerItems(onDone, redraw) {
   items.push(head('我的貼圖', mine?.length ? h('button', { class: 'stk-edit', onclick: () => { STK.editing = !STK.editing; redraw(); } }, STK.editing ? '完成' : '編輯') : null));
   items.push(h('button', { class: 'stk-tile stk-add', title: '用照片做貼圖', onclick: () => { onDone(); pickStickerPhoto(); } },
     icon('image'), h('span', {}, '照片做貼圖')));
+  items.push(h('button', { class: 'stk-tile stk-add', title: '一次匯入多張貼圖圖檔', onclick: () => { onDone(); pickStickerFiles(); } },
+    icon('plus'), h('span', {}, '匯入貼圖')));
   if (!mine) {
     items.push(h('div', { class: 'stk-note' }, '載入中…'));
     loadStickers().then(redraw).catch((e) => toast(e.message));
@@ -61,7 +63,7 @@ function stickerPickerItems(onDone, redraw) {
         if (sendCustomSticker(st)) onDone();
       } }, h('img', { src: st.url, alt: '貼圖', loading: 'lazy', draggable: 'false' }), STK.editing ? h('i', { class: 'stk-x' }, '×') : null));
     }
-    if (!mine.length) items.push(h('div', { class: 'stk-note' }, '拍照或選一張照片，裁切後就是你自己的貼圖。'));
+    if (!mine.length) items.push(h('div', { class: 'stk-note' }, '用照片做一張，或一次匯入多張現成的圖檔。'));
   }
   items.push(head('表情貼圖'));
   for (const em of STICKERS) {
@@ -80,6 +82,89 @@ function pickStickerPhoto() {
   } });
   document.body.append(input);
   input.click();
+}
+
+// ── 一次匯入多張現成的貼圖圖檔：保留透明背景和比例，不裁切；會動的圖原檔上傳
+const STK_MAX = 300;                        // 和 server.js 的 MAX_STICKERS 相同
+const STK_ANIM_MAX = 5 * 1024 * 1024;       // 動態貼圖原檔上限
+
+function pickStickerFiles() {
+  const input = h('input', { type: 'file', accept: 'image/png,image/webp,image/gif,image/jpeg', multiple: true, class: 'hidden', onchange: () => {
+    const files = [...input.files]; input.remove();
+    if (files.length) importStickers(files);
+  } });
+  document.body.append(input);
+  input.click();
+}
+
+// 看檔案內容判斷格式和是否會動（副檔名和 MIME 不一定準）
+// 回傳動態圖的副檔名與 MIME；靜態圖回傳 null
+function stickerAnimType(buf) {
+  const b = new Uint8Array(buf), v = new DataView(buf);
+  const tag = (i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+  if (b.length < 16) return null;
+  if (tag(0) === 'GIF8') return { ext: '.gif', mime: 'image/gif' };
+  if (tag(0) === 'RIFF' && tag(8) === 'WEBP') {
+    return b.length > 20 && tag(12) === 'VP8X' && (b[20] & 2) ? { ext: '.webp', mime: 'image/webp' } : null;
+  }
+  if (b[0] === 0x89 && tag(1) === 'PNG\r') {     // APNG：acTL 區塊一定在 IDAT 之前
+    for (let i = 8; i + 8 <= b.length; i += 12 + v.getUint32(i)) {
+      if (tag(i + 4) === 'acTL') return { ext: '.png', mime: 'image/png' };
+      if (tag(i + 4) === 'IDAT') break;
+    }
+  }
+  return null;
+}
+
+async function importOneSticker(file) {
+  const anim = stickerAnimType(await file.arrayBuffer());
+  if (anim && file.size > STK_ANIM_MAX) throw new Error('動態貼圖超過 5MB');
+  const { img, url } = await loadImageBlob(file);
+  let blob = file, w = img.naturalWidth, hh = img.naturalHeight, type = anim;
+  try {
+    if (!w || !hh) throw new Error('這張圖片無法使用');
+    if (!anim) {                                   // 靜態圖重新輸出：縮到 512 以內，順便去掉拍攝資訊
+      const k = Math.min(1, STK_SIZE / Math.max(w, hh));
+      w = Math.max(1, Math.round(w * k)); hh = Math.max(1, Math.round(hh * k));
+      const out = h('canvas', { width: w, height: hh });
+      const ctx = out.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, hh);
+      blob = await stickerCanvasBlob(out);
+      if (!blob) throw new Error('貼圖產生失敗');
+      type = { ext: blob.type === 'image/webp' ? '.webp' : '.png', mime: blob.type };
+    }
+  } finally { URL.revokeObjectURL(url); }
+  const up = await uploadXHR(new File([blob], 'sticker' + type.ext, { type: type.mime }));
+  const { sticker, existed } = await api('POST', '/api/stickers', { url: up.url, w, h: hh });
+  if (!existed) STK.list.unshift(sticker);
+}
+
+async function importStickers(files) {
+  try { await loadStickers(true); } catch (e) { return toast(e.message); }
+  const room = STK_MAX - STK.list.length;
+  if (room <= 0) return toast(`貼圖最多 ${STK_MAX} 張，請先刪掉一些`);
+  const skipped = Math.max(0, files.length - room);
+  const todo = files.slice(0, room).reverse();     // 新的排在前面，倒著匯入才會照選取順序顯示
+  let stop = false, done = 0;
+  const failed = [];
+  const label = h('p', { class: 'stk-tip' }), bar = h('progress', { class: 'stk-progress', max: todo.length, value: 0 });
+  const step = (n) => { label.textContent = t(`匯入中 ${n} / ${todo.length}`); bar.value = n; };
+  step(0);
+  const close = modal('匯入貼圖', h('div', { class: 'stk-maker' }, label, bar), [{ label: '停止' }], () => { stop = true; }, 'stk-modal');
+  for (const [i, f] of todo.entries()) {
+    if (stop) break;
+    try { await importOneSticker(f); done++; } catch (e) { failed.push([f.name, e.message]); }
+    step(i + 1);
+  }
+  close();
+  if (!failed.length && !skipped) return toast(`已匯入 ${done} 張貼圖`);
+  modal('匯入貼圖', h('div', {},
+    h('p', {}, `已匯入 ${done} 張貼圖`),
+    skipped ? h('p', {}, `貼圖最多 ${STK_MAX} 張，有 ${skipped} 張沒有匯入`) : null,
+    failed.length ? h('p', {}, `${failed.length} 張匯入失敗：`) : null,
+    failed.length ? h('ul', { class: 'stk-fail' }, failed.reverse().map(([n, m]) => h('li', {}, h('b', { translate: 'no' }, n), ' ', h('span', {}, m)))) : null,
+  ), [{ label: '確定', primary: true }], null, 'stk-modal');
 }
 
 // 從聊天裡的圖片直接做貼圖
