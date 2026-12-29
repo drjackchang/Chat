@@ -21,6 +21,21 @@ const LANG = LANG_PREF === 'zh' || LANG_PREF === 'en' ? LANG_PREF
 document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
 
 const EN = {
+  // ── 密碼鎖
+  '密碼鎖': 'Passcode lock', '上鎖': 'Lock', '已上鎖': 'Locked', '取消上鎖': 'Unlock', '輸入解鎖密碼': 'Enter passcode',
+  'Lian 已上鎖': 'Lian is locked', '「{0}」已上鎖': '“{0}” is locked', '設定解鎖密碼': 'Set a passcode', '輸入 6 個數字': 'Enter 6 digits',
+  '再輸入一次': 'Enter it again', '確認剛才的 6 個數字': 'Confirm your 6 digits', '兩次輸入不一樣，請重新設定': 'The codes didn’t match. Try again.',
+  '輸入目前的解鎖密碼': 'Enter current passcode', '忘記密碼？': 'Forgot passcode?', '忘記解鎖密碼': 'Forgot passcode',
+  '輸入 Lian 帳號的登入密碼，就能重新設定解鎖密碼': 'Enter your Lian account password to set a new passcode', '登入密碼': 'Account password',
+  '下一步': 'Next', '登出': 'Log out', '背景': 'Background', '解鎖密碼錯誤': 'Wrong passcode', '登入密碼錯誤': 'Wrong account password', '密碼要是 6 個數字': 'The passcode must be 6 digits',
+  '請先設定解鎖密碼': 'Set a passcode first', '錯誤次數太多，請 {0} 秒後再試': 'Too many attempts. Try again in {0} seconds.',
+  '打開 Lian 時要輸入密碼': 'Require passcode to open Lian', '只套用在這台裝置': 'Applies to this device only',
+  '離開多久後上鎖': 'Lock after leaving for', '立即': 'Immediately', '1 分鐘': '1 min', '5 分鐘': '5 min', '30 分鐘': '30 min',
+  '現在上鎖': 'Lock now', '變更解鎖密碼': 'Change passcode', '移除解鎖密碼': 'Remove passcode', '解鎖密碼已更新': 'Passcode updated',
+  '確定要移除解鎖密碼嗎？所有上鎖的聊天室都會解鎖。': 'Remove the passcode? All locked chats will be unlocked.', '解鎖密碼已移除': 'Passcode removed',
+  '聊天室已上鎖': 'Chat locked', '已取消上鎖': 'Chat unlocked', '刪除一個數字': 'Delete digit',
+  '單一聊天室：打開聊天室，點上方的名字，再按「上鎖」。': 'For a single chat: open it, tap the name at the top, then tap “Lock”.',
+  '上鎖的聊天室不會在列表、通知、搜尋、標籤和相簿頁顯示內容。': 'Locked chats don’t show their content in the chat list, notifications, search, tags or albums pages.',
   // ── 共用
   '取消': 'Cancel', '儲存': 'Save', '建立': 'Create', '確認': 'Confirm', '確定': 'OK', '關閉': 'Close', '返回': 'Back',
   '刪除': 'Delete', '編輯': 'Edit', '完成': 'Done', '傳送': 'Send', '送出': 'Send', '更多': 'More', '搜尋': 'Search',
@@ -274,7 +289,9 @@ const EN = {
   '分享到…': 'Share to…', '要一起傳的文字（可以不填）': 'Message to send along (optional)', '搜尋聊天室': 'Search chats', '一次最多分享到 10 個聊天室': 'You can share to up to 10 chats at once', '沒有符合的聊天室': 'No matching chats', '傳送到 {0} 個聊天室': 'Send to {0} chats', '已分享到 {0} 個聊天室': 'Shared to {0} chats', '已分享': 'Shared', '讀不到「{0}」': 'Couldn’t read “{0}”', '「{0}」超過 {1}MB 上限，不會傳送': '“{0}” is over the {1}MB limit and won’t be sent', '傳送失敗': 'Couldn’t send',
   '找不到訊息': 'Message not found', '加標籤': 'Add tag', '有人提到你': 'Mentioned you', '@ 有人提到你': '@ You were mentioned', '所有人': 'Everyone', '通知這個群組的所有成員': 'Notify everyone in this group', '新標籤': 'New tag', '{0} 則訊息': '{0} messages', '{0} 則': '{0}', '拿掉標籤': 'Remove tag', '這則訊息還沒有標籤': 'No tags on this message yet', '輸入標籤，例如 重要、會議、待辦': 'Type a tag, e.g. important, meeting, todo', '常用標籤': 'Frequent tags', '標籤只能用文字、數字或底線，最多 30 字': 'Tags can only use letters, numbers or underscores, up to 30 characters', '標記重點訊息，聊天室成員都看得到；點標籤就能找到所有標了這個標籤的訊息。': 'Mark key messages. Everyone in the chat can see tags; tap a tag to find every message that has it.', '這個聊天室': 'This chat', '所有聊天室': 'All chats', '沒有標了這個標籤的訊息': 'No messages with this tag', '搜尋標籤': 'Search tags', '沒有符合的標籤': 'No matching tags', '還沒有標籤': 'No tags yet', '在訊息裡打 #標籤，或長按訊息選「加標籤」，重要的訊息就會整理到這裡。': 'Type #tag in a message, or long-press a message and choose “Add tag”, and important messages will be collected here.', '還沒有標籤。長按訊息選「加標籤」，或在訊息裡打 #標籤。': 'No tags yet. Long-press a message and choose “Add tag”, or type #tag in a message.', '一則訊息最多 10 個標籤': 'A message can have at most 10 tags', '這個標籤寫在訊息裡，編輯訊息才能拿掉': 'This tag is written in the message. Edit the message to remove it', '只有加標籤的人、發訊息的人或群組建立者可以拿掉': 'Only the person who added the tag, the sender or the group creator can remove it', '找不到標籤': 'Tag not found',
   '請輸入相簿名稱': 'Enter an album name', '已建立相簿「{0}」': 'Album “{0}” created', '已存到相簿「{0}」': 'Saved to “{0}”', '分享': 'Share',
-  '相簿裡還沒有照片，按「從手機加入」或「從聊天室加入」': 'No photos yet. Tap “Add from device” or “Add from chat”.',
+  '上傳已失效，請重新上傳': 'This upload expired. Please try again.', '不支援這種影片格式': 'This video format isn\'t supported', '同時上傳的影片太多，請稍後再試': 'Too many videos uploading. Try again shortly.',
+  '伺服器空間不足': 'The server is out of space', '影片還沒傳完': 'The video hasn\'t finished uploading', '檔案大小不正確': 'Invalid file size',
+  '相簿裡還沒有照片或影片，按「從手機加入」或「從聊天室加入」': 'No photos or videos yet. Tap “Add from device” or “Add from chat”.',
   '要把這個項目從相簿移除嗎？聊天裡的原始訊息不受影響。': 'Remove this from the album? The original message in the chat stays.',
   '上傳中 0／{0}…': 'Uploading 0/{0}…', '上傳中 {0}／{1}… {2}%': 'Uploading {0}/{1}… {2}%', '「{0}」不是照片或影片': '“{0}” isn\'t a photo or video',
   '請先選擇照片或影片': 'Select photos or videos first', '這個聊天室還沒有照片或影片': 'No photos or videos in this chat yet',

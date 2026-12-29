@@ -418,3 +418,32 @@ html .filter-row { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
 
 /* 不要點兩下放大（iOS 放大後很難縮回來）；兩指縮放由 index.html 的 viewport 關掉。看大圖有自己的縮放 */
 html { touch-action: manipulation; }
+
+/* ── 密碼鎖：底下的畫面整個隱藏（通話畫面除外，來電可以直接接） */
+:is(html.lock-on, html.lock-cover) body > *:not(.lock-ov):not(.call-ov),
+:is(html.lock-on, html.lock-cover) body > *:not(.lock-ov):not(.call-ov) * { visibility: hidden !important; transition: none !important; }
+:is(html.lock-on, html.lock-cover) body > *:not(.lock-ov):not(.call-ov) *::before,
+:is(html.lock-on, html.lock-cover) body > *:not(.lock-ov):not(.call-ov) *::after { visibility: hidden !important; transition: none !important; }
+.lock-ov { position: fixed; inset: 0; z-index: 800; display: grid; place-items: center; overflow-y: auto; background: var(--bg); color: var(--text);
+  padding: calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 16px); }
+.lock-box { width: min(300px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.lock-box .input { width: 100%; }
+.lock-ic svg { width: 34px; height: 34px; color: var(--accent); }
+.lock-box h2 { margin: 10px 0 2px; font-size: 1.25em; overflow-wrap: anywhere; }
+.lock-box p { margin: 0 0 18px; color: var(--muted); }
+.lock-dots { display: flex; gap: 16px; }
+.lock-dots i { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--muted); }
+.lock-dots i.on { background: var(--accent); border-color: var(--accent); }
+.lock-dots.shake { animation: lock-shake .35s; }
+@keyframes lock-shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-5px); } }
+@media (prefers-reduced-motion: reduce) { .lock-dots.shake { animation: none; } }
+.lock-msg { min-height: 1.5em; margin: 10px 0; color: var(--danger, #d33); font-size: .92em; }
+.lock-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px 22px; }
+.lock-pad > * { width: 72px; height: 72px; }
+.lock-key { border: 0; border-radius: 50%; background: var(--fill, var(--panel-2)); color: var(--text); font: inherit; font-size: 1.6em; cursor: pointer; display: grid; place-items: center; user-select: none; -webkit-user-select: none; }
+.lock-key:active { background: var(--accent); color: var(--on-accent, #fff); }
+.lock-key.text { background: none; font-size: 1em; }
+.lock-key.text svg { width: 24px; height: 24px; }
+.lock-link { margin-top: 18px; padding: 8px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.lock-row { display: flex; gap: 10px; }
+@media (max-height: 620px) { .lock-pad { gap: 6px 22px; } .lock-pad > * { height: 54px; } .lock-key { border-radius: 27px; } .lock-link { margin-top: 6px; } }

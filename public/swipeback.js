@@ -17,7 +17,7 @@
   // 沒有東西可以返回時不攔截（例如已在聊天列表首頁）
   function canBack() {
     if (typeof S === 'undefined' || !S.me) return false;
-    if (document.querySelector('.call-ov')) return false;
+    if (document.querySelector('.call-ov, .lock-ov')) return false;
     return !!(S.menu || S.active || S.showInfo || S.view !== 'chats' || document.querySelector('.lightbox, .overlay'));
   }
   function shell() { return document.querySelector('.shell'); }

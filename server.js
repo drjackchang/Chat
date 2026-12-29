@@ -20,6 +20,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
+const MAX_VIDEO = Math.max(MAX_UPLOAD, (Number(process.env.MAX_VIDEO_MB) || 500) * 1024 * 1024); // 相簿影片（分段上傳）
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== 'false';
 const INVITE_CODE = process.env.INVITE_CODE || '';
 const SERVER_NAME = process.env.SERVER_NAME || 'Lian';
@@ -248,6 +249,11 @@ CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers(user_id, id);
   // 「我的 QR code」：掃了就直接成為好友，所以 token 要夠長、可以重設（重設後舊的 QR code 失效）
   if (!cols.has('qr_token')) db.exec('ALTER TABLE users ADD COLUMN qr_token TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_qr_token ON users(qr_token)');
+  // 密碼鎖：每個帳號一組 6 位數解鎖密碼（只存雜湊）；locked 是「我把這個聊天室上鎖」，只影響自己
+  if (!cols.has('lock_hash')) db.exec('ALTER TABLE users ADD COLUMN lock_hash TEXT');
+  if (!cols.has('lock_salt')) db.exec('ALTER TABLE users ADD COLUMN lock_salt TEXT');
+  const cmCols = new Set(db.prepare('PRAGMA table_info(chat_members)').all().map((c) => c.name));
+  if (!cmCols.has('locked')) db.exec('ALTER TABLE chat_members ADD COLUMN locked INTEGER NOT NULL DEFAULT 0');
   // Android App 有原生來電畫面（全螢幕、響鈴、接聽／拒接）的版本：來電改送 data 推播給它自己顯示
   const fcmCols = new Set(db.prepare('PRAGMA table_info(fcm_tokens)').all().map((c) => c.name));
   if (!fcmCols.has('call_ui')) db.exec('ALTER TABLE fcm_tokens ADD COLUMN call_ui INTEGER NOT NULL DEFAULT 0');
@@ -342,7 +348,7 @@ function publicUser(u) {
 }
 const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(Number(id));
 // 只回給本人：多帶角色
-const selfUser = (u) => u && { ...publicUser(u), role: u.role || 'user', lang: u.lang || 'zh' };
+const selfUser = (u) => u && { ...publicUser(u), role: u.role || 'user', lang: u.lang || 'zh', hasPasscode: !!u.lock_hash };
 const isAdmin = (u) => u?.role === 'admin';
 function requireAdmin(u) { if (!isAdmin(u)) fail(403, '需要管理員權限'); }
 
@@ -470,7 +476,7 @@ function chatSummary(chatId, userId) {
   return {
     id: c.id, type: c.type, name: c.name, avatar: c.avatar, createdBy: c.created_by, createdAt: c.created_at,
     members: members.map((m) => ({ ...publicUser(m), lastReadId: m.last_read_id })),
-    pinned: !!me.pinned, muted: !!me.muted, unread,
+    pinned: !!me.pinned, muted: !!me.muted, locked: !!me.locked, unread,
     mentionId: q(`SELECT MIN(mm.message_id) AS id FROM message_mentions mm JOIN messages msg ON msg.id = mm.message_id
                   WHERE mm.chat_id = ? AND mm.message_id > ? AND mm.user_id IN (0, ?) AND msg.sender_id != ? AND msg.deleted = 0`)
       .get(chatId, me.last_read_id, userId, userId).id || null,
@@ -577,7 +583,7 @@ function getAppVersion() {
   return appVersion.v;
 }
 route('GET', '/api/config', () => ({
-  name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576,
+  name: SERVER_NAME, allowRegister: cfg.allowRegister(), requireInvite: !!cfg.inviteCode(), maxUploadMB: MAX_UPLOAD / 1048576, maxVideoMB: MAX_VIDEO / 1048576,
   operatorName: cfg.operatorName(), contactEmail: cfg.contactEmail(), apns: apns.enabled, fcm: fcm.enabled,
   version: getAppVersion(),
 }), { auth: false });
@@ -769,6 +775,56 @@ route('DELETE', '/api/friends/:id', ({ user, params }) => {
 });
 
 // ── 聊天室
+// ── 密碼鎖：打開 App 或上鎖的聊天室時要輸入的 6 位數密碼
+// 連續輸入錯誤 5 次後要等一下才能再試，越錯等越久（最多 15 分鐘）
+const lockFails = new Map(); // userId → { n, until }
+function lockGuard(uid) {
+  const wait = Math.ceil(((lockFails.get(uid)?.until || 0) - now()) / 1000);
+  if (wait > 0) fail(429, `錯誤次數太多，請 ${wait} 秒後再試`);
+}
+function lockFailed(uid, msg) {
+  const f = lockFails.get(uid) || { n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 5) f.until = now() + Math.min(30e3 * 2 ** (f.n - 5), 15 * 60e3);
+  lockFails.set(uid, f);
+  fail(400, msg);
+}
+function checkPasscode(user, code) {
+  if (!user.lock_hash) return;
+  lockGuard(user.id);
+  if (!verifyPw(String(code || ''), user.lock_salt, user.lock_hash)) lockFailed(user.id, '解鎖密碼錯誤');
+  lockFails.delete(user.id);
+}
+// 忘記解鎖密碼時，改用帳號的登入密碼證明是本人
+function checkLockOwner(user, body) {
+  if (!user.lock_hash) return;
+  if (body.password === undefined) return checkPasscode(user, body.code);
+  lockGuard(user.id);
+  if (!verifyPw(String(body.password), user.salt, user.pw_hash)) lockFailed(user.id, '登入密碼錯誤');
+  lockFails.delete(user.id);
+}
+route('POST', '/api/me/passcode/verify', ({ user, body }) => { checkPasscode(user, body.code); return { ok: true }; });
+route('POST', '/api/me/passcode/owner', ({ user, body }) => { checkLockOwner(user, { password: String(body.password || '') }); return { ok: true }; });
+route('POST', '/api/me/passcode', ({ user, body }) => {
+  checkLockOwner(user, body);
+  if (!/^\d{6}$/.test(String(body.newCode || ''))) fail(400, '密碼要是 6 個數字');
+  const { salt, hash } = hashPw(String(body.newCode));
+  q('UPDATE users SET lock_hash = ?, lock_salt = ? WHERE id = ?').run(hash, salt, user.id);
+  const me = selfUser(getUser(user.id));
+  sendToUser(user.id, { type: 'me', user: me });
+  return { user: me };
+});
+route('POST', '/api/me/passcode/remove', ({ user, body }) => {
+  checkLockOwner(user, body);
+  q('UPDATE users SET lock_hash = NULL, lock_salt = NULL WHERE id = ?').run(user.id);
+  const ids = q('SELECT chat_id FROM chat_members WHERE user_id = ? AND locked = 1').all(user.id).map((r) => r.chat_id);
+  q('UPDATE chat_members SET locked = 0 WHERE user_id = ?').run(user.id);
+  const me = selfUser(getUser(user.id));
+  sendToUser(user.id, { type: 'me', user: me });
+  for (const id of ids) sendToUser(user.id, { type: 'chat', chat: chatSummary(id, user.id) });
+  return { user: me };
+});
+
 route('GET', '/api/chats', ({ user }) => ({
   chats: q('SELECT chat_id FROM chat_members WHERE user_id = ?').all(user.id).map((r) => chatSummary(r.chat_id, user.id)),
 }));
@@ -811,6 +867,12 @@ route('POST', '/api/chats', ({ user, body }) => {
 route('PATCH', '/api/chats/:id', ({ user, params, body }) => {
   const chatId = requireMember(user.id, params.id);
   const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
+  if (body.locked !== undefined) {
+    if (body.locked && !user.lock_hash) fail(400, '請先設定解鎖密碼');
+    if (!body.locked && q('SELECT locked FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, user.id).locked) checkPasscode(user, body.code);
+    q('UPDATE chat_members SET locked = ? WHERE chat_id = ? AND user_id = ?').run(body.locked ? 1 : 0, chatId, user.id);
+    sendToUser(user.id, { type: 'tags', chatId });
+  }
   if (body.pinned !== undefined) q('UPDATE chat_members SET pinned = ? WHERE chat_id = ? AND user_id = ?').run(body.pinned ? 1 : 0, chatId, user.id);
   if (body.muted !== undefined) q('UPDATE chat_members SET muted = ? WHERE chat_id = ? AND user_id = ?').run(body.muted ? 1 : 0, chatId, user.id);
   let shared = false;
@@ -895,7 +957,7 @@ route('GET', '/api/tags', ({ user, query }) => {
   const rows = q(`SELECT t.tag, t.chat_id, COUNT(*) AS n, MAX(t.created_at) AS last FROM message_tags t
                   JOIN chat_members cm ON cm.chat_id = t.chat_id AND cm.user_id = ?
                   JOIN messages m ON m.id = t.message_id AND m.deleted = 0
-                  ${chatId ? 'WHERE t.chat_id = ?' : ''} GROUP BY t.tag, t.chat_id`).all(...(chatId ? [user.id, chatId] : [user.id]));
+                  ${chatId ? 'WHERE t.chat_id = ?' : 'WHERE cm.locked = 0'} GROUP BY t.tag, t.chat_id`).all(...(chatId ? [user.id, chatId] : [user.id]));
   const byTag = new Map();
   for (const r of rows) {
     if (!byTag.has(r.tag)) byTag.set(r.tag, { tag: r.tag, count: 0, last: 0, chats: [] });
@@ -912,7 +974,7 @@ route('GET', '/api/tags/messages', ({ user, query }) => {
   const chatId = query.get('chatId') ? requireMember(user.id, query.get('chatId')) : null;
   const rows = q(`SELECT m.* FROM message_tags t JOIN messages m ON m.id = t.message_id AND m.deleted = 0
                   JOIN chat_members cm ON cm.chat_id = t.chat_id AND cm.user_id = ?
-                  WHERE t.tag = ? ${chatId ? 'AND t.chat_id = ?' : ''} ORDER BY m.id DESC LIMIT 300`).all(...(chatId ? [user.id, tag, chatId] : [user.id, tag]));
+                  WHERE t.tag = ? ${chatId ? 'AND t.chat_id = ?' : 'AND cm.locked = 0'} ORDER BY m.id DESC LIMIT 300`).all(...(chatId ? [user.id, tag, chatId] : [user.id, tag]));
   return { messages: rows.map(formatMsg) };
 });
 route('POST', '/api/messages/:id/tags', ({ user, params, body }) => {
@@ -995,7 +1057,7 @@ const albumCount = (n, items) => {
 };
 
 route('GET', '/api/albums', ({ user }) => {
-  const rows = q(`SELECT a.* FROM albums a JOIN chat_members m ON m.chat_id = a.chat_id AND m.user_id = ?
+  const rows = q(`SELECT a.* FROM albums a JOIN chat_members m ON m.chat_id = a.chat_id AND m.user_id = ? AND m.locked = 0
                   ORDER BY a.updated_at DESC`).all(user.id);
   return { albums: rows.map(albumOut) };
 });
@@ -1068,7 +1130,7 @@ route('GET', '/api/search', ({ user, query }) => {
     ? q(`SELECT * FROM messages WHERE chat_id = ? AND deleted = 0 AND type = 'text' AND text LIKE ? ESCAPE '\\'
          ORDER BY id DESC LIMIT 50`).all(requireMember(user.id, chatId), like)
     : q(`SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
-         WHERE m.deleted = 0 AND m.type = 'text' AND m.text LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT 50`).all(user.id, like);
+         WHERE cm.locked = 0 AND m.deleted = 0 AND m.type = 'text' AND m.text LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT 50`).all(user.id, like);
   return { results: rows.map(formatMsg) };
 });
 
@@ -1512,7 +1574,9 @@ function pushMessage(chatId, msg) {
       const en = isEn(uid);
       const mentioned = msg.mentionAll || (msg.mentions || []).includes(uid);
       const who = mentioned ? (en ? `${name} mentioned you: ` : `${name} 提到了你：`) : `${name}${en ? ': ' : '：'}`;
-      const payload = preview
+      // 上鎖的聊天室：通知不顯示名字和內容
+      const locked = !!q('SELECT locked FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, uid)?.locked;
+      const payload = preview && !locked
         ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? who : '') + msgPreviewText(msg, en).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
         : { title: SERVER_NAME, body: en ? 'You have a new message' : '你有一則新訊息', icon: '/icon-192.png' };
       return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
@@ -1744,16 +1808,92 @@ route('POST', '/api/upload', ({ req }) => new Promise((resolve, reject) => {
   req.pipe(out);
 }), { raw: true });
 
+// ── 大影片分段上傳（相簿用）：start → 依序傳 part → finish
+// Cloudflare 單次請求有大小上限，所以切成小段；某一段斷線時從同一個位置重傳
+const PART_MAX = 8 * 1024 * 1024;
+const PART_IDLE = 60 * 60e3;               // 一小時沒動靜就當作放棄
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.3gp', '.mkv']);
+const bigUploads = new Map();              // id → { uid, fp, stored, name, mime, size, got, busy, at }
+for (const f of fs.readdirSync(UPLOAD_DIR)) if (f.endsWith('.part')) fs.rm(path.join(UPLOAD_DIR, f), { force: true }, () => {});
+function dropBigUpload(id) {
+  const u = bigUploads.get(id);
+  if (!u) return;
+  bigUploads.delete(id);
+  fs.rm(u.fp, { force: true }, () => {});
+}
+setInterval(() => { for (const [id, u] of bigUploads) if (!u.busy && Date.now() - u.at > PART_IDLE) dropBigUpload(id); }, 10 * 60e3).unref();
+function bigUploadOf(user, id) {
+  const u = bigUploads.get(id);
+  if (!u || u.uid !== user.id) fail(404, '上傳已失效，請重新上傳');
+  return u;
+}
+route('POST', '/api/upload/start', ({ user, body }) => {
+  const name = String(body.name || 'video').replace(/[\\/\0\r\n]/g, '_').slice(0, 200) || 'video';
+  const ext = path.extname(name).toLowerCase();
+  const mime = String(body.mime || '').slice(0, 100);
+  const size = Number(body.size);
+  if (!VIDEO_EXT.has(ext) || (mime && !/^video\//.test(mime))) fail(400, '不支援這種影片格式');
+  if (!Number.isSafeInteger(size) || size <= 0) fail(400, '檔案大小不正確');
+  if (size > MAX_VIDEO) fail(413, `檔案超過 ${MAX_VIDEO / 1048576}MB 上限`);
+  // App 中途被關掉會留下沒傳完的檔案：超過 3 分鐘沒動靜的先清掉，才不會卡住新的上傳
+  for (const [k, u] of bigUploads) if (u.uid === user.id && !u.busy && Date.now() - u.at > 3 * 60e3) dropBigUpload(k);
+  if ([...bigUploads.values()].filter((u) => u.uid === user.id).length >= 3) fail(429, '同時上傳的影片太多，請稍後再試');
+  const st = fs.statfsSync(UPLOAD_DIR);
+  if (st.bavail * st.bsize < size + 1024 ** 3) fail(507, '伺服器空間不足');
+  const id = crypto.randomBytes(16).toString('hex');
+  const stored = crypto.randomBytes(16).toString('hex') + ext;
+  const fp = path.join(UPLOAD_DIR, stored + '.part');
+  fs.writeFileSync(fp, '');
+  bigUploads.set(id, { uid: user.id, fp, stored, name, mime, size, got: 0, busy: false, at: Date.now() });
+  return { id, partSize: PART_MAX };
+});
+route('POST', '/api/upload/:id/part', ({ req, user, params, query }) => {
+  req.on('error', () => {});
+  const refuse = (code, msg) => { req.resume(); fail(code, msg); }; // 先把內容讀掉，對方才收得到錯誤訊息
+  const u = bigUploads.get(params.id);
+  if (!u || u.uid !== user.id) refuse(404, '上傳已失效，請重新上傳');
+  const at = Number(query.get('at'));
+  if (u.busy) refuse(409, '上一段還在處理');
+  if (!Number.isSafeInteger(at) || at < 0 || at > u.got) refuse(409, '上傳順序不正確');
+  const room = Math.min(PART_MAX, u.size - at);
+  if (Number(req.headers['content-length'] || 0) > room) refuse(413, '檔案過大');
+  u.busy = true;
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(u.fp, { flags: 'r+', start: at });
+    let n = 0, over = false;
+    const end = (err) => {
+      if (over) return;
+      over = true; u.busy = false; u.at = Date.now();
+      if (err) { req.unpipe(out); out.destroy(); req.resume(); return reject(err); }
+      u.got = Math.max(u.got, at + n);
+      resolve({ got: u.got });
+    };
+    req.on('data', (c) => { n += c.length; if (n > room) end(new HttpError(413, '檔案過大')); });
+    req.on('aborted', () => end(new HttpError(400, '上傳中斷')));
+    out.on('error', (e) => end(e));
+    out.on('finish', () => end());
+    req.pipe(out);
+  });
+}, { raw: true });
+route('POST', '/api/upload/:id/finish', ({ user, params }) => {
+  const u = bigUploadOf(user, params.id);
+  if (u.busy || u.got !== u.size) fail(409, '影片還沒傳完');
+  fs.renameSync(u.fp, path.join(UPLOAD_DIR, u.stored));
+  bigUploads.delete(params.id);
+  return { url: '/uploads/' + u.stored, name: u.name, size: u.size, mime: u.mime || 'video/mp4' };
+});
+route('DELETE', '/api/upload/:id', ({ user, params }) => { bigUploadOf(user, params.id); dropBigUpload(params.id); });
+
 // ───────────────────────── 靜態檔案 ─────────────────────────
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.avif': 'image/avif', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.avif': 'image/avif', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.3gp': 'video/3gpp',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.oga': 'audio/ogg',
 };
 // 上傳檔案中可以內嵌顯示的類型（刻意排除 svg / html 以避免 XSS）
-const INLINE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.mp4', '.webm', '.mov', '.mp3', '.ogg', '.oga', '.wav', '.m4a']);
+const INLINE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.mp4', '.webm', '.mov', '.m4v', '.3gp', '.mp3', '.ogg', '.oga', '.wav', '.m4a']);
 
 function serveUpload(req, res, pathname) {
   const name = path.basename(pathname);

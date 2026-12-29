@@ -11,6 +11,9 @@ const ALBUM_ACCEPT = 'image/*,video/*';
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 let albumSheet = null; // 目前開著的相簿畫面 { id, chatId, refresh, setTitle }
 
+// 影片縮圖：#t=0.1 讓 iPhone 也會畫出第一個畫面（不加的話是空白）
+const videoThumb = (url) => h('video', { src: url + '#t=0.1', preload: 'metadata', muted: true, playsinline: true });
+
 function albumChatName(chatId) {
   const c = S.chats.get(chatId);
   return c ? chatMeta(c).name : '';
@@ -19,7 +22,7 @@ function albumCover(a, size) {
   const c = a.cover;
   const box = h('div', { class: 'album-cover', style: size ? { width: size + 'px', height: size + 'px' } : {} });
   if (!c) box.append(icon('image'));
-  else if (c.type === 'video') box.append(h('video', { src: c.url, preload: 'metadata', muted: true, playsinline: true }), h('span', { class: 'album-play' }, '▶'));
+  else if (c.type === 'video') box.append(videoThumb(c.url), h('span', { class: 'album-play' }, '▶'));
   else box.append(h('img', { src: c.url, alt: '', loading: 'lazy' }));
   return box;
 }
@@ -115,14 +118,14 @@ async function openAlbum(id) {
     grid.replaceChildren(...items.map((it) => {
       const a = it.attachment;
       const cell = it.type === 'video'
-        ? h('div', { class: 'album-cell' }, h('video', { src: a.url, preload: 'metadata', muted: true, playsinline: true }), h('span', { class: 'album-play' }, '▶'))
+        ? h('div', { class: 'album-cell' }, videoThumb(a.url), h('span', { class: 'album-play' }, '▶'))
         : h('div', { class: 'album-cell' }, h('img', { src: a.url, alt: '', loading: 'lazy' }));
       cell.onclick = () => (it.type === 'video' ? videoBox(a) : lightbox(a));
       cell.oncontextmenu = (e) => { e.preventDefault(); itemMenu(it, e.clientX, e.clientY); };
       longPress(cell, (x, y) => itemMenu(it, x, y));
       return cell;
     }));
-    if (!items.length) grid.replaceChildren(h('div', { class: 'empty album-empty' }, '相簿裡還沒有照片，按「從手機加入」或「從聊天室加入」'));
+    if (!items.length) grid.replaceChildren(h('div', { class: 'empty album-empty' }, '相簿裡還沒有照片或影片，按「從手機加入」或「從聊天室加入」'));
   };
   const itemMenu = (it, x, y) => showMenu(x, y, [
     menuItem('下載', 'download', () => downloadFile(it.attachment)),
@@ -168,29 +171,72 @@ function videoBox(att) {
   document.body.append(lb);
 }
 
-async function uploadToAlbum(album, files) {
-  const maxMB = S.config.maxUploadMB || 50;
-  const atts = [];
-  const tt = toast(t(`上傳中 0／${files.length}…`), 600000);
+// 副檔名判斷影片：有些手機選到的檔案沒有帶 MIME
+const isVideoFile = (f) => f.type.startsWith('video/') || (!f.type && /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(f.name));
+
+// 大影片切成小段依序上傳，斷線時同一段最多重試 5 次
+async function uploadVideoParts(file, onProgress) {
+  const { id, partSize } = await api('POST', '/api/upload/start', { name: file.name, size: file.size, mime: file.type });
+  const sendPart = (at) => new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/api/upload/${id}/part?at=${at}`);
+    x.setRequestHeader('Authorization', 'Bearer ' + S.token);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => onProgress?.((at + e.loaded) / file.size);
+    x.onload = () => {
+      if (x.status < 300) return resolve();
+      let d = {}; try { d = JSON.parse(x.responseText); } catch { /* ignore */ }
+      reject(Object.assign(new Error(d.error || '上傳失敗'), { fatal: [400, 401, 403, 404, 413].includes(x.status) && d.error !== '上傳中斷' }));
+    };
+    x.onerror = x.ontimeout = () => reject(new Error('上傳失敗'));
+    x.timeout = 120000;
+    x.send(file.slice(at, at + partSize));
+  });
   try {
-    for (let [i, file] of files.entries()) {
-      if (file.size > maxMB * 1048576) { toast(`「${file.name}」超過 ${maxMB}MB 上限`); continue; }
-      let type = 'image', extra = {};
-      if (file.type.startsWith('video/')) { type = 'video'; extra = await videoDims(file).catch(() => ({})); }
-      else if (/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type)) {
+    for (let at = 0; at < file.size; at += partSize) {
+      for (let tries = 1; ; tries++) {
+        try { await sendPart(at); break; } catch (e) {
+          if (e.fatal || tries >= 5) throw e;
+          await new Promise((r) => setTimeout(r, 1000 * 2 ** (tries - 1)));
+        }
+      }
+    }
+    return await api('POST', `/api/upload/${id}/finish`, {});
+  } catch (e) { api('DELETE', `/api/upload/${id}`).catch(() => {}); throw e; }
+}
+
+async function uploadToAlbum(album, files) {
+  const maxMB = S.config.maxUploadMB || 50, videoMB = S.config.maxVideoMB || maxMB;
+  const atts = [], failed = [];
+  const tt = toast(t(`上傳中 0／${files.length}…`), 24 * 3600e3);
+  for (let [i, file] of files.entries()) {
+    const name = file.name, video = isVideoFile(file), limit = video ? videoMB : maxMB;
+    const progress = (p) => { tt.textContent = t(`上傳中 ${i + 1}／${files.length}… ${Math.round(p * 100)}%`); };
+    try {
+      if (file.size > limit * 1048576) throw new Error(`「${name}」超過 ${limit}MB 上限`);
+      let extra = {}, att;
+      if (video) {
+        extra = await videoDims(file).catch(() => ({}));
+        // 小影片一次傳完；大影片分段
+        att = await (file.size > 20 * 1048576 && S.config.maxVideoMB ? uploadVideoParts : uploadXHR)(file, progress);
+      } else if (/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type)) {
         if (file.type !== 'image/gif') file = await resizeImage(file, 2560);
         extra = await imageDims(file).catch(() => ({}));
-      } else { toast(`「${file.name}」不是照片或影片`); continue; }
-      const att = await uploadXHR(file, (p) => { tt.textContent = t(`上傳中 ${i + 1}／${files.length}… ${Math.round(p * 100)}%`); });
-      atts.push({ ...att, ...extra, mime: file.type, type });
+        att = await uploadXHR(file, progress);
+      } else throw new Error(`「${name}」不是照片或影片`);
+      atts.push({ ...att, ...extra, mime: file.type || (video ? 'video/mp4' : att.mime), type: video ? 'video' : 'image' });
+    } catch (e) { failed.push(e.message); }      // 一個失敗不影響其他的
+  }
+  try {
+    for (let i = 0, added = 0; i < atts.length; i += 100) {
+      const r = await api('POST', `/api/albums/${album.id}/items`, { attachments: atts.slice(i, i + 100) });
+      added += r.added;
+      if (i + 100 >= atts.length) toast(t(`已加入 ${added} 個項目`));
     }
-    if (atts.length) {
-      const r = await api('POST', `/api/albums/${album.id}/items`, { attachments: atts });
-      toast(t(`已加入 ${r.added} 個項目`));
-      refreshAlbumViews(album.chatId, album.id);
-    }
-  } catch (e) { toast(e.message); }
-  finally { tt.remove(); }
+    if (atts.length) refreshAlbumViews(album.chatId, album.id);
+  } catch (e) { failed.push(e.message); }
+  tt.remove();
+  for (const m of failed.slice(0, 3)) toast(m, 6000);
 }
 
 // 從聊天室挑照片、影片（可以一次選很多張）
@@ -212,7 +258,7 @@ async function pickFromChat(album) {
       const b = $$('.album-pick-modal .modal-foot .btn.primary').pop();
       if (b) b.textContent = picked.size ? t(`加入 ${picked.size} 個`) : t('加入');
     } }, m.type === 'video'
-      ? [h('video', { src: m.attachment.url, preload: 'metadata', muted: true, playsinline: true }), h('span', { class: 'album-play' }, '▶')]
+      ? [videoThumb(m.attachment.url), h('span', { class: 'album-play' }, '▶')]
       : h('img', { src: m.attachment.url, alt: '', loading: 'lazy' }),
     h('span', { class: 'album-check' }, icon('check')));
     return cell;
@@ -281,7 +327,7 @@ async function sendFromAlbums(chatId) {
         if (picked.has(it.id)) picked.delete(it.id); else picked.set(it.id, it);
         cell.classList.toggle('on', picked.has(it.id)); updateBtn();
       } }, it.type === 'video'
-        ? [h('video', { src: it.attachment.url, preload: 'metadata', muted: true, playsinline: true }), h('span', { class: 'album-play' }, '▶')]
+        ? [videoThumb(it.attachment.url), h('span', { class: 'album-play' }, '▶')]
         : h('img', { src: it.attachment.url, alt: '', loading: 'lazy' }),
       h('span', { class: 'album-check' }, icon('check')));
       return cell;

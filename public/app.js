@@ -33,6 +33,7 @@ const ICONS = {
   mapPin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
   hash: '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
@@ -279,6 +280,7 @@ async function boot() {
   if (!S.token) return renderAuth();
   try { const { user } = await api('GET', '/api/me'); S.me = user; cacheUser(user); }
   catch { return renderAuth(); }
+  Lock.onBoot();
   await startApp();
 }
 async function startApp() {
@@ -310,6 +312,7 @@ async function loadFriends() {
   updateBadges();
 }
 function logout(expired, message) {
+  Lock.reset();
   STK.list = null; STK.editing = false;
   if (CALL.cur) hangUp();
   if (S.token && !expired) {
@@ -519,7 +522,9 @@ function renderChatList() {
   const items = list.map((c) => {
     const meta = chatMeta(c);
     const typers = [...(S.typing.get(c.id)?.keys() || [])];
-    const pv = typers.length
+    const pv = c.locked
+      ? h('div', { class: 'preview' }, '已上鎖')
+      : typers.length
       ? h('div', { class: 'preview typing' }, c.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入…` : '正在輸入…')
       : c.id !== S.active && getDraft(c.id)
         ? h('div', { class: 'preview' }, h('span', { class: 'draft-tag' }, '草稿：'), getDraft(c.id).replace(/\s+/g, ' '))
@@ -535,6 +540,7 @@ function renderChatList() {
         h('div', { class: 'row' },
           h('div', { class: 'name' }, meta.name, meta.count ? h('span', { class: 'count' }, ` ${meta.count}`) : null),
           c.type === 'direct' ? circleDots(otherMember(c).id) : null,
+          c.locked ? h('span', { class: 'flag' }, icon('lock')) : null,
           c.muted ? h('span', { class: 'flag' }, icon('bellOff')) : null,
           c.pinned ? h('span', { class: 'flag' }, icon('pin')) : null,
           h('span', { class: 'time' }, c.lastMessage ? listTime(c.lastMessage.createdAt) : '')),
@@ -562,6 +568,7 @@ function chatItemMenu(c, x, y) {
   showMenu(x, y, [
     menuItem(c.pinned ? '取消釘選' : '釘選聊天室', 'pin', () => patchChat(c.id, { pinned: !c.pinned })),
     menuItem(c.muted ? '開啟通知' : '關閉通知', c.muted ? 'bell' : 'bellOff', () => patchChat(c.id, { muted: !c.muted })),
+    menuItem(c.locked ? '取消上鎖' : '上鎖', 'lock', () => Lock.toggleChat(c)),
     c.unread ? menuItem('標為已讀', 'check', () => markRead(c.id, true)) : null,
   ]);
 }
@@ -647,6 +654,7 @@ function renderSettings() {
           } catch (e) { toast(e.message); }
         } }, '儲存個人資料')),
       pushSettingsCard(toggle),
+      Lock.settingsCard(),
       h('div', { class: 'card' }, h('h4', {}, '外觀'),
         h('div', { class: 'field' }, h('span', {}, '語言 Language'), h('div', { class: 'seg' }, [['auto', '跟隨裝置'], ['zh', '繁體中文'], ['en', 'English']].map(([v, label]) =>
           h('button', { class: (S.settings.lang || 'auto') === v ? 'on' : '', onclick: () => {
@@ -727,6 +735,7 @@ function addMembersModal(chat) {
 async function openChat(id, jumpId) {
   const chat = S.chats.get(id);
   if (!chat) return;
+  if (!(await Lock.enter(chat))) return;
   if (S.active !== id) { S.replyTo = null; S.editing = null; }
   const mentionId = chat.mentionId;
   S.active = id;
@@ -746,6 +755,7 @@ async function openChat(id, jumpId) {
 function handleBack() {
   if (typeof S === 'undefined' || !S.me) return false;
   if ($('.call-ov')) return true;
+  if (Lock.up()) return Lock.back();
   if (S.menu) { closeMenu(); return true; }
   const lb = $('.lightbox'); if (lb) { lb.remove(); return true; }
   const ovs = document.querySelectorAll('.overlay');
@@ -836,7 +846,7 @@ async function jumpTo(id) {
 }
 function markRead(chatId, force = false) {
   const c = S.chats.get(chatId);
-  if (!c || !c.lastMessage) return;
+  if (!c || !c.lastMessage || Lock.up()) return;
   if (!force && (document.visibilityState !== 'visible' || S.active !== chatId)) return;
   const me = c.members.find((m) => m.id === S.me.id);
   if (c.unread || (me && me.lastReadId < c.lastMessage.id)) {
@@ -1589,6 +1599,7 @@ async function renderInfo() {
       infoAction(chat.pinned ? '已釘選' : '釘選', 'pin', chat.pinned, () => patchChat(chat.id, { pinned: !chat.pinned })),
       chat.type !== 'note' ? infoAction(chat.muted ? '已靜音' : '通知', chat.muted ? 'bellOff' : 'bell', chat.muted, () => patchChat(chat.id, { muted: !chat.muted })) : null,
       chat.type === 'direct' ? infoAction('人脈卡', 'idcard', false, () => contactCard(otherMember(chat).id)) : null,
+      infoAction(chat.locked ? '已上鎖' : '上鎖', 'lock', chat.locked, () => Lock.toggleChat(chat)),
       infoAction('搜尋', 'search', false, toggleSearch),
       typeof ChatBg !== 'undefined' ? infoAction('背景', 'image', false, () => ChatBg.open(chat)) : null,
       chat.type === 'group' ? infoAction('邀請', 'userPlus', false, () => addMembersModal(chat)) : null,
@@ -1771,12 +1782,14 @@ function ping() {
 }
 function notify(chat, m) {
   if (m.senderId === S.me.id || m.type === 'system' || chat.muted) return;
-  const focused = document.visibilityState === 'visible' && document.hasFocus();
+  const focused = document.visibilityState === 'visible' && document.hasFocus() && !Lock.up();
   if (focused && S.active === chat.id) return;
   ping();
   // 開了推播就交給 Service Worker 跳通知，避免重複
   if (pushActive() || !('Notification' in window) || Notification.permission !== 'granted' || focused) return;
-  const n = new Notification(t(chatMeta(chat).name), { body: t(preview(m, chat)), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon-192.png' });
+  const n = chat.locked
+    ? new Notification(S.config.name || 'Lian', { body: t('你有一則新訊息'), tag: 'chat-' + chat.id, icon: '/icon-192.png' })
+    : new Notification(t(chatMeta(chat).name), { body: t(preview(m, chat)), tag: 'chat-' + chat.id, icon: userOf(m.senderId).avatar || '/icon-192.png' });
   n.onclick = () => { window.focus(); openChat(chat.id); n.close(); };
 }
 
@@ -1893,8 +1906,9 @@ function refreshPeople() {
 }
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (document.hidden) { hiddenAt = Date.now(); Lock.onHide(); return; }
   if (!S.token || !S.me) return;
+  Lock.onReturn(hiddenAt);
   // 離開超過 10 秒：確認連線；聊天室補抓訊息（連線正常也抓，避免漏）
   if (Date.now() - hiddenAt > 10000) { wsCheck(); refreshPeople(); }
   syncActive();
