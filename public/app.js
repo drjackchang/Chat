@@ -1908,7 +1908,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); Lock.onHide(); return; }
   if (!S.token || !S.me) return;
-  Lock.onReturn(hiddenAt);
+  Lock.onReturn();
   // 離開超過 10 秒：確認連線；聊天室補抓訊息（連線正常也抓，避免漏）
   if (Date.now() - hiddenAt > 10000) { wsCheck(); refreshPeople(); }
   syncActive();
@@ -2022,6 +2022,7 @@ async function onEvent(ev) {
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});
       if (ev.request) { cacheUser(ev.request); toast(t(`${ev.request.displayName} 想加你為好友`)); ping(); }
+      if (ev.accepted) { cacheUser(ev.accepted); toast(t(`${ev.accepted.displayName} 同意了你的好友邀請`)); ping(); }
       if (ev.qrAdded) { cacheUser(ev.qrAdded); toast(t(`${ev.qrAdded.displayName} 掃描你的 QR code，成為好友了`)); ping(); }
       break;
     }

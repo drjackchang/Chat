@@ -675,14 +675,28 @@ function makeFriends(a, b) {
   q('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)').run(a, b, b, a);
   for (const id of [a, b]) sendToUser(id, { type: 'friends' });
 }
-function pushFriendRequest(from, toId) {
+// 送一則通知到這個人的所有裝置（網頁、iPhone、Android）
+function pushToUser(uid, payload) {
+  for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(uid)) sendPush(sub, payload).catch(() => {});
+  if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(uid)) sendApns(dev, payload).catch(() => {});
+  if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(uid)) sendFcm(dev, payload).catch(() => {});
+}
+// 好友通知：request 有人想加你、accepted 對方同意了你的邀請、qr 有人掃描你的 QR code。點通知會打開「人脈」頁
+const FRIEND_PUSH = {
+  request: ['想加你為好友', 'sent you a friend request'],
+  accepted: ['同意了你的好友邀請，現在可以聊天了', 'accepted your friend request. You can chat now.'],
+  qr: ['掃描你的 QR code，和你成為好友了', 'added you as a friend with your QR code'],
+};
+function pushFriend(kind, from, toId) {
   try {
-    const en = isEn(toId);
-    const payload = { title: from.display_name, body: en ? 'sent you a friend request' : '想加你為好友', icon: from.avatar || '/icon-192.png', tag: 'friend-' + from.id, badge: unreadTotal(toId) };
-    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(toId)) sendPush(sub, payload).catch(() => {});
-    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(toId)) sendApns(dev, payload).catch(() => {});
-    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(toId)) sendFcm(dev, payload).catch(() => {});
+    const nick = q('SELECT nickname FROM contacts WHERE owner_id = ? AND contact_id = ?').get(toId, from.id)?.nickname;
+    pushToUser(toId, { title: nick || from.display_name, body: FRIEND_PUSH[kind][isEn(toId) ? 1 : 0], icon: from.avatar || '/icon-192.png', tag: 'friend-' + from.id, badge: unreadTotal(toId), open: 'friends' });
   } catch (e) { console.error(e); }
+}
+// user 同意了 from 的邀請：通知當初送出邀請的人
+function friendAccepted(user, from) {
+  sendToUser(from.id, { type: 'friends', accepted: publicUser(user) });
+  pushFriend('accepted', user, from.id);
 }
 const requestUsers = (sql, uid) => q(sql).all(uid).map((u) => ({ ...publicUser(u), requestedAt: u.requested_at }));
 route('GET', '/api/friends/requests', ({ user }) => ({
@@ -698,6 +712,7 @@ route('POST', '/api/friends', ({ user, body }) => {
   if (blockedEither(user.id, target.id)) fail(403, '無法加這位使用者為好友');
   if (q('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?').get(target.id, user.id)) {
     makeFriends(user.id, target.id);
+    friendAccepted(user, target);
     return { status: 'friends', friend: publicUser(target) };
   }
   const recent = q('SELECT COUNT(*) AS n FROM friend_requests WHERE from_id = ? AND created_at > ?').get(user.id, now() - 86400e3).n;
@@ -705,7 +720,7 @@ route('POST', '/api/friends', ({ user, body }) => {
   const fresh = q('INSERT OR IGNORE INTO friend_requests (from_id, to_id, created_at) VALUES (?, ?, ?)').run(user.id, target.id, now()).changes;
   if (fresh) {
     sendToUser(target.id, { type: 'friends', request: publicUser(user) });
-    pushFriendRequest(user, target.id);
+    pushFriend('request', user, target.id);
   }
   sendToUser(user.id, { type: 'friends' });
   return { status: 'outgoing', friend: publicUser(target) };
@@ -726,15 +741,6 @@ route('POST', '/api/me/qr/reset', ({ user }) => {
   return { token };
 });
 const qrTries = new Map(); // uid → 最近 10 分鐘的掃描時間，防止亂猜 token
-function pushQrFriend(from, toId) {
-  try {
-    const en = isEn(toId);
-    const payload = { title: from.display_name, body: en ? 'added you as a friend with your QR code' : '掃描你的 QR code，和你成為好友了', icon: from.avatar || '/icon-192.png', tag: 'friend-' + from.id, badge: unreadTotal(toId) };
-    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(toId)) sendPush(sub, payload).catch(() => {});
-    if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(toId)) sendApns(dev, payload).catch(() => {});
-    if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(toId)) sendFcm(dev, payload).catch(() => {});
-  } catch (e) { console.error(e); }
-}
 route('POST', '/api/friends/qr', ({ user, body }) => {
   const token = String(body.token || '').trim();
   const t = now(), tries = (qrTries.get(user.id) || []).filter((x) => x > t - 600e3);
@@ -747,13 +753,14 @@ route('POST', '/api/friends/qr', ({ user, body }) => {
   if (blockedEither(user.id, target.id)) fail(403, '無法加這位使用者為好友');
   makeFriends(user.id, target.id);
   sendToUser(target.id, { type: 'friends', qrAdded: publicUser(user) });
-  pushQrFriend(user, target.id);
+  pushFriend('qr', user, target.id);
   return { status: 'friends', friend: publicUser(target) };
 });
 route('POST', '/api/friends/requests/:id/accept', ({ user, params }) => {
   const from = getUser(params.id);
   if (!from || !q('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?').get(from.id, user.id)) fail(404, '這個好友邀請已經不存在');
   makeFriends(user.id, from.id);
+  friendAccepted(user, from);
   return { friend: publicUser(from) };
 });
 route('POST', '/api/friends/requests/:id/decline', ({ user, params }) => {
@@ -1509,8 +1516,29 @@ function msgPreviewText(m, en = false) {
   if (en) return { image: 'Sent a photo 📷', video: 'Sent a video 🎬', audio: 'Sent a voice message 🎤', sticker: m.attachment ? 'Sent a sticker' : `Sent a sticker ${m.text}`, file: `Sent a file: ${m.attachment?.name || ''}`, location: `Shared a location 📍 ${locationLabel(m.text)}`.trim(), call: callPreview(m.text, true) }[m.type] || m.text;
   return { image: '傳送了一張圖片 📷', video: '傳送了一段影片 🎬', audio: '傳送了語音訊息 🎤', sticker: m.attachment ? '傳送了貼圖' : `傳送了貼圖 ${m.text}`, file: `傳送了檔案：${m.attachment?.name || ''}`, location: `分享了位置 📍 ${locationLabel(m.text)}`.trim(), call: callPreview(m.text) }[m.type] || m.text;
 }
-function sendPush(sub, payload) {
-  return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: 24 * 3600, urgency: 'high' })
+// 手機關機、沒網路時，推播服務最多幫忙保留 7 天
+const PUSH_TTL = 7 * 24 * 3600;
+// 推播服務暫時連不上（網路中斷、逾時、429、5xx）就隔一下再送，不然那則通知會直接消失。來電過了響鈴時間就不再送
+const PUSH_RETRY = [1000, 5000, 20000, 60000, 300000];
+async function pushRetry(run, maxMs = Infinity, still = null) {
+  const t0 = Date.now();
+  for (let i = 0; ; i++) {
+    const r = await run();
+    if (r.ok || r.gone || !r.retry || i >= PUSH_RETRY.length || Date.now() - t0 + PUSH_RETRY[i] > maxMs) return r;
+    await new Promise((res) => setTimeout(res, PUSH_RETRY[i]).unref());
+    if (still && !still()) return { ok: true, skipped: true }; // 等待期間已經讀過、收回或有更新的通知：不用再送
+  }
+}
+// 截短文字，不把表情符號切成一半（切一半的字元會讓 Apple／Firebase 整則退回）
+const ringing = (id) => { const c = calls.get(id); return !!c && !c.answeredAt && !c.answering; };
+const pushWindow = (p) => p.test ? 0 : p.call ? RING_MS - 10000 : Infinity; // 測試通知不重送，馬上回報結果
+const clip = (x, n) => [...String(x ?? '')].slice(0, n).join('').toWellFormed();
+function webPushOnce(sub, payload) {
+  return webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload), { TTL: payload.call ? 60 : PUSH_TTL, urgency: 'high', timeout: 15000 })
+    .then(() => ({ ok: true }), (err) => ({ ok: false, err, retry: !err.statusCode || err.statusCode === 429 || err.statusCode >= 500 }));
+}
+function sendPush(sub, payload, still) {
+  return pushRetry(() => webPushOnce(sub, payload), pushWindow(payload), still).then((r) => { if (!r.ok) throw r.err; })
     .catch((err) => {
       if (err.statusCode === 404 || err.statusCode === 410) q('DELETE FROM push_subs WHERE endpoint = ?').run(sub.endpoint);
       else console.warn('推播失敗', err.statusCode || '', err.body || err.message);
@@ -1518,8 +1546,8 @@ function sendPush(sub, payload) {
     });
 }
 // 送到 iOS App（APNs）；token 失效就刪掉，第一次成功時記下是正式或測試環境
-function sendApns(dev, payload) {
-  return apns.send(dev.token, dev.env, apns.toApns({ ...payload, threadId: payload.tag }), payload.tag).then((r) => {
+function sendApns(dev, payload, still) {
+  return pushRetry(() => apns.send(dev.token, dev.env, apns.toApns({ ...payload, threadId: payload.tag }), payload.tag, { ttl: payload.call ? 60 : PUSH_TTL }), pushWindow(payload), still).then((r) => {
     if (r.ok && r.env !== dev.env) q('UPDATE apns_tokens SET env = ? WHERE token = ?').run(r.env, dev.token);
     if (r.gone) q('DELETE FROM apns_tokens WHERE token = ?').run(dev.token);
     if (!r.ok) throw new Error(r.reason || 'APNs 失敗');
@@ -1528,7 +1556,7 @@ function sendApns(dev, payload) {
 }
 // Android 原生來電：只有 data、最高優先權（App 被關掉也會叫醒它自己顯示畫面）
 function sendFcmData(dev, data, ttlMs) {
-  return fcm.send(dev.token, { data, android: { priority: 'high', ttl: Math.round(ttlMs / 1000) + 's' } }).then((r) => {
+  return pushRetry(() => fcm.send(dev.token, { data, android: { priority: 'high', ttl: Math.round(ttlMs / 1000) + 's' } }), Math.min(ttlMs, RING_MS) - 10000, data.type === 'call' ? () => ringing(data.callId) : null).then((r) => {
     if (r.gone) q('DELETE FROM fcm_tokens WHERE token = ?').run(dev.token);
     if (!r.ok) throw new Error(r.reason || 'FCM 失敗');
     return r;
@@ -1536,7 +1564,7 @@ function sendFcmData(dev, data, ttlMs) {
 }
 // iOS 來電：PushKit VoIP 推播（App 收到後一定要回報 CallKit，規格見 docs/NATIVE-CALLS.md）
 function sendVoip(dev, data) {
-  return apns.send(dev.token, dev.env, data, null, { pushType: 'voip', topic: apns.bundleId + '.voip', ttl: 45 }).then((r) => {
+  return pushRetry(() => apns.send(dev.token, dev.env, data, null, { pushType: 'voip', topic: apns.bundleId + '.voip', ttl: 45 }), RING_MS - 10000, () => ringing(data.callId)).then((r) => {
     if (r.ok && r.env !== dev.env) q('UPDATE voip_tokens SET env = ? WHERE token = ?').run(r.env, dev.token);
     if (r.gone) q('DELETE FROM voip_tokens WHERE token = ?').run(dev.token);
     if (!r.ok) throw new Error(r.reason || 'VoIP 推播失敗');
@@ -1544,8 +1572,8 @@ function sendVoip(dev, data) {
   });
 }
 // 送到 Android App（FCM）；token 失效就刪掉
-function sendFcm(dev, payload) {
-  return fcm.send(dev.token, fcm.toFcm(payload)).then((r) => {
+function sendFcm(dev, payload, still) {
+  return pushRetry(() => fcm.send(dev.token, fcm.toFcm(payload)), pushWindow(payload), still).then((r) => {
     if (r.gone) q('DELETE FROM fcm_tokens WHERE token = ?').run(dev.token);
     if (!r.ok) throw new Error(r.reason || 'FCM 失敗');
     return r;
@@ -1556,6 +1584,7 @@ const MSG_RECIPIENTS = (table) => `SELECT s.* FROM ${table} s JOIN chat_members 
   WHERE m.chat_id = ? AND m.user_id != ?
   AND (m.muted = 0 OR EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = ? AND mm.user_id IN (0, m.user_id)))
   AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = m.user_id AND b.blocked_id = ?)`;
+const lastPushed = new Map(); // chatId → 最後推播的訊息：同一個聊天室的通知會互相取代，舊的不重送
 function pushMessage(chatId, msg) {
   try {
     const args = [chatId, msg.senderId, msg.id, msg.senderId];
@@ -1577,13 +1606,16 @@ function pushMessage(chatId, msg) {
       // 上鎖的聊天室：通知不顯示名字和內容
       const locked = !!q('SELECT locked FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, uid)?.locked;
       const payload = preview && !locked
-        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? who : '') + msgPreviewText(msg, en).slice(0, 200), icon: sender.avatar || '/icon-192.png' }
+        ? { title: chat.type === 'group' ? chat.name : name, body: (chat.type === 'group' ? who : '') + clip(msgPreviewText(msg, en), 200), icon: sender.avatar || '/icon-192.png' }
         : { title: SERVER_NAME, body: en ? 'You have a new message' : '你有一則新訊息', icon: '/icon-192.png' };
       return Object.assign(payload, { chatId, tag: 'chat-' + chatId, badge: badges.get(uid) });
     };
-    for (const sub of subs) sendPush(sub, payloadFor(sub.user_id, sub.preview)).catch(() => {});
-    for (const dev of devs) sendApns(dev, payloadFor(dev.user_id, dev.preview)).catch(() => {});
-    for (const dev of droids) sendFcm(dev, payloadFor(dev.user_id, dev.preview)).catch(() => {});
+    lastPushed.set(chatId, msg.id);
+    const still = (uid) => () => lastPushed.get(chatId) === msg.id
+      && !!q(`SELECT 1 FROM messages x JOIN chat_members m ON m.chat_id = x.chat_id AND m.user_id = ? WHERE x.id = ? AND x.deleted = 0 AND x.id > m.last_read_id`).get(uid, msg.id);
+    for (const sub of subs) sendPush(sub, payloadFor(sub.user_id, sub.preview), still(sub.user_id)).catch(() => {});
+    for (const dev of devs) sendApns(dev, payloadFor(dev.user_id, dev.preview), still(dev.user_id)).catch(() => {});
+    for (const dev of droids) sendFcm(dev, payloadFor(dev.user_id, dev.preview), still(dev.user_id)).catch(() => {});
   } catch (e) { console.error(e); }
 }
 
@@ -1670,6 +1702,10 @@ route('POST', '/api/push/fcm', ({ user, body }) => {
   if (!fcm.enabled) fail(400, '伺服器尚未設定 Android 推播（FCM），請管理員參考 mobile/README.md');
   const token = String(body.token || '');
   if (!/^[A-Za-z0-9_:\-]{20,4096}$/.test(token)) fail(400, '推播 token 格式錯誤');
+  // Firebase 換了 token、App 沒打開時由原生程式直接來登記：沿用舊 token 的「顯示內容」設定，並移除舊的
+  const old = body.replaces && q('SELECT * FROM fcm_tokens WHERE token = ? AND user_id = ?').get(String(body.replaces), user.id);
+  if (body.preview === undefined) body.preview = !!(old || q('SELECT preview FROM fcm_tokens WHERE user_id = ? ORDER BY created_at DESC').get(user.id) || { preview: 1 }).preview;
+  if (old && old.token !== token) q('DELETE FROM fcm_tokens WHERE token = ?').run(old.token);
   q(`INSERT INTO fcm_tokens (token, user_id, preview, created_at, call_ui) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, preview = excluded.preview, call_ui = excluded.call_ui`)
     .run(token, user.id, body.preview === false ? 0 : 1, now(), body.callUi === true ? 1 : 0);
@@ -1678,6 +1714,14 @@ route('POST', '/api/push/fcm', ({ user, body }) => {
 route('POST', '/api/push/fcm/unregister', ({ user, body }) => {
   q('DELETE FROM fcm_tokens WHERE token = ? AND user_id = ?').run(String(body.token || ''), user.id);
   return { ok: true };
+});
+
+// 設定頁的「檢查通知」：這台裝置有沒有登記在這個帳號底下
+route('POST', '/api/push/check', ({ user, body }) => {
+  const has = (sql, v) => !!v && !!q(sql).get(String(v), user.id);
+  return { registered: has('SELECT 1 FROM fcm_tokens WHERE token = ? AND user_id = ?', body.fcm)
+    || has('SELECT 1 FROM apns_tokens WHERE token = ? AND user_id = ?', String(body.apns || '').toLowerCase())
+    || has('SELECT 1 FROM push_subs WHERE endpoint = ? AND user_id = ?', body.endpoint) };
 });
 
 route('POST', '/api/push/test', async ({ user }) => {
@@ -2183,7 +2227,7 @@ function pushCall(c) {
       body: isEn(c.callee) ? (c.video ? '🎥 Incoming video call — tap to answer' : '📞 Incoming voice call — tap to answer') : (c.video ? '🎥 視訊來電，點一下接聽' : '📞 語音來電，點一下接聽'),
       icon: caller.avatar || '/icon-192.png', chatId: c.chatId, tag: 'call-' + c.id, call: true,
     };
-    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload).catch(() => {});
+    for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(c.callee)) sendPush(sub, payload, () => ringing(c.id)).catch(() => {});
     // 原生來電畫面：Android（新版 App）收 data 推播自己顯示全螢幕來電；iOS 收 VoIP 推播交給 CallKit
     // key：這通電話的一次性驗證碼（iOS 的來電畫面用它拒接、查詢狀態，不需要登入 token）；handle：系統通話紀錄用
     const ring = { type: 'call', callId: c.id, chatId: String(c.chatId), name: payload.title, video: c.video ? '1' : '0', en: isEn(c.callee) ? '1' : '0', key: c.key, handle: caller.username || String(c.caller) };
@@ -2192,10 +2236,10 @@ function pushCall(c) {
     // 有 CallKit 的那台 iPhone 不再另外送一般通知（避免同一通電話跳兩次）；同帳號的其他舊版裝置照舊
     const paired = new Set(voips.map((v) => v.apns_token).filter(Boolean));
     const unpaired = voips.some((v) => !v.apns_token);
-    if (apns.enabled && !unpaired) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) if (!paired.has(dev.token)) sendApns(dev, payload).catch(() => {});
+    if (apns.enabled && !unpaired) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(c.callee)) if (!paired.has(dev.token)) sendApns(dev, payload, () => ringing(c.id)).catch(() => {});
     if (fcm.enabled) {
       for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(c.callee)) {
-        if (dev.call_ui) sendFcmData(dev, ring, RING_MS).catch(() => {}); else sendFcm(dev, payload).catch(() => {});
+        if (dev.call_ui) sendFcmData(dev, ring, RING_MS).catch(() => {}); else sendFcm(dev, payload, () => ringing(c.id)).catch(() => {});
       }
     }
   } catch (e) { console.error(e); }

@@ -21,6 +21,7 @@
 		A1C0FFEE0000000000000004 /* LianFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* LianFilesPlugin.swift */; };
 		A1C0FFEE0000000000000006 /* LianCallKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000005 /* LianCallKit.swift */; };
 		A1C0FFEE0000000000000102 /* LianSharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000101 /* LianSharePlugin.swift */; };
+		A1C0FFEE0000000000000302 /* LianBioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000301 /* LianBioPlugin.swift */; };
 		A1C0FFEE0000000000000104 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000103 /* ShareViewController.swift */; };
 		A1C0FFEE0000000000000106 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000105 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -65,6 +66,7 @@
 		A1C0FFEE0000000000000003 /* LianFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LianFilesPlugin.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000005 /* LianCallKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LianCallKit.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000101 /* LianSharePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LianSharePlugin.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000301 /* LianBioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LianBioPlugin.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000103 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000105 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0FFEE0000000000000107 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 				A1C0FFEE0000000000000003 /* LianFilesPlugin.swift */,
 				A1C0FFEE0000000000000005 /* LianCallKit.swift */,
 				A1C0FFEE0000000000000101 /* LianSharePlugin.swift */,
+				A1C0FFEE0000000000000301 /* LianBioPlugin.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -257,6 +260,7 @@
 				A1C0FFEE0000000000000004 /* LianFilesPlugin.swift in Sources */,
 				A1C0FFEE0000000000000006 /* LianCallKit.swift in Sources */,
 				A1C0FFEE0000000000000102 /* LianSharePlugin.swift in Sources */,
+				A1C0FFEE0000000000000302 /* LianBioPlugin.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -406,14 +410,14 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FYN3673UR3;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.drjackchang.lian;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -430,14 +434,14 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FYN3673UR3;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.drjackchang.lian;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -452,7 +456,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = FYN3673UR3;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -461,7 +465,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.drjackchang.lian.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -477,7 +481,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = FYN3673UR3;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -486,7 +490,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.drjackchang.lian.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

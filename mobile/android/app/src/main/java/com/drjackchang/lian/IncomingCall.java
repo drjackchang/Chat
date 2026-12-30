@@ -76,6 +76,35 @@ final class IncomingCall {
         }
     }
 
+    /** 背景執行緒呼叫：用登入資訊把新的推播 token 登記到伺服器，換掉舊的。沒登入或關掉推播時（沒有 token）只記下來 */
+    static void registerPushToken(Context ctx, String fcm) {
+        SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String origin = p.getString("origin", null), token = p.getString("token", null), old = p.getString("fcm", "");
+        if (fcm.equals(old)) return;
+        if (origin == null || token == null) {
+            p.edit().putString("fcm", fcm).apply();
+            return;
+        }
+        HttpURLConnection c = null;
+        try {
+            org.json.JSONObject body = new org.json.JSONObject().put("token", fcm).put("callUi", true);
+            if (!old.isEmpty()) body.put("replaces", old);
+            c = (HttpURLConnection) new URL(origin + "/api/push/fcm").openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            c.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
+            if (c.getResponseCode() < 300) p.edit().putString("fcm", fcm).apply();
+        } catch (Exception ignored) {
+            // 失敗也沒關係：下次打開 App 時網頁會重新登記
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     // ───────────── 通知 ─────────────
 
     static void ensureChannel(Context ctx) {

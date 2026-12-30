@@ -1,5 +1,5 @@
 // Lian Service Worker：離線快取 + Web Push 推播通知
-const CACHE = 'lian-v68';
+const CACHE = 'lian-v70';
 const SHELL = ['/', '/index.html', '/style.css', '/theme-neon.css', '/theme-paper.css', '/theme-boot.js', '/i18n.js', '/app.js', '/people.js', '/push.js', '/native.js', '/safety.js', '/bgremove.js', '/stickers.js', '/location.js', '/albums.js', '/tags.js', '/share.js', '/chatbg.js', '/swipeback.js', '/lock.js', '/qr.js', '/sounds.js', '/calls.js', '/badge-96.png', '/shared.css', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
@@ -48,14 +48,16 @@ self.addEventListener('push', (e) => {
     if (typeof d.badge === 'number' && self.navigator.setAppBadge) self.navigator.setAppBadge(d.badge).catch(() => {});
     // 使用者正在看 Lian 時不跳通知（App 內會即時顯示）；測試通知例外
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (!d.test && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
+    // Safari（iPhone、Mac）規定每則推播都要跳通知，沒跳幾次就會取消這台裝置的推播
+    const safari = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent);
+    if (!d.test && !safari && wins.some((w) => w.visibilityState === 'visible' && w.focused)) return;
     await self.registration.showNotification(d.title || 'Lian', {
       body: d.body || '你有一則新訊息',
       icon: d.icon || '/icon-192.png',
       badge: '/badge-96.png',
       tag: d.tag || 'linkup',
       renotify: true,
-      data: { chatId: d.chatId || null },
+      data: { chatId: d.chatId || null, open: d.open || null },
       // 來電：通知停留到使用者處理，並持續震動
       requireInteraction: !!d.call,
       vibrate: d.call ? [500, 250, 500, 250, 500, 250, 500] : [120, 60, 120],
@@ -65,17 +67,18 @@ self.addEventListener('push', (e) => {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const chatId = e.notification.data && e.notification.data.chatId;
+  const { chatId, open } = e.notification.data || {};
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) {
       if ('focus' in w) {
         await w.focus();
+        if (open === 'friends') w.postMessage({ type: 'open-friends' });
         if (chatId) w.postMessage({ type: 'open-chat', chatId });
         return;
       }
     }
-    await self.clients.openWindow(chatId ? `/?chat=${chatId}` : '/');
+    await self.clients.openWindow(chatId ? `/?chat=${chatId}` : open === 'friends' ? '/?open=friends' : '/');
   })());
 });
 

@@ -70,7 +70,7 @@ async function send(token, message) {
       signal: AbortSignal.timeout(15000),
     });
     j = await r.json().catch(() => ({}));
-  } catch (e) { console.warn('FCM 推播失敗', e.message); return { ok: false, gone: false, reason: e.message }; }
+  } catch (e) { console.warn('FCM 推播失敗', e.message); return { ok: false, gone: false, retry: true, reason: e.message }; }
   if (r.ok) return { ok: true, gone: false };
   if (r.status === 401) access = null; // 權杖被撤銷，下次重新取得
   const code = (j.error?.details || []).map((d) => d.errorCode).find(Boolean) || j.error?.status || '';
@@ -78,20 +78,22 @@ async function send(token, message) {
   // UNREGISTERED（404）：token 已失效；INVALID_ARGUMENT 且訊息提到 token：格式錯誤
   const gone = code === 'UNREGISTERED' || r.status === 404 || (code === 'INVALID_ARGUMENT' && /registration token/i.test(j.error?.message || ''));
   if (!gone) console.warn('FCM 推播失敗', r.status, reason);
-  return { ok: false, gone, reason };
+  // retry：暫時性的問題（權杖剛過期、Firebase 忙碌），呼叫端可以稍後再送
+  return { ok: false, gone, retry: r.status === 401 || r.status === 429 || r.status >= 500, reason };
 }
 
 /** 把共用的通知內容轉成 FCM 格式（data 的值必須都是字串） */
-function toFcm({ title, body, badge, chatId, tag, call }) {
+function toFcm({ title, body, badge, chatId, tag, call, open }) {
   const notification = { tag: tag || undefined, channel_id: call ? 'calls' : 'messages', default_sound: true };
   if (typeof badge === 'number') notification.notification_count = badge;
   const data = { chatId: chatId ? String(chatId) : '' };
   if (call) data.call = '1';
+  if (open) data.open = String(open);
   if (typeof badge === 'number') data.badge = String(badge);
   return {
     notification: { title: String(title || ''), body: String(body || '') },
     data,
-    android: { priority: 'high', ttl: call ? '60s' : '86400s', notification },
+    android: { priority: 'high', ttl: call ? '60s' : '604800s', notification },
   };
 }
 

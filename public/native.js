@@ -24,6 +24,8 @@ const PUSH_SVC = ANDROID
 const appReady = () => typeof S !== 'undefined' && !!S.me;
 let apnsWaiter = null;     // 等待 registration 事件
 let pendingNativeChat = 0; // 冷啟動時點通知進來，登入完成後再開
+let pendingNativeFriends = false; // 同上，點的是好友通知
+let pushSyncAt = 0;        // 上次成功登記推播的時間
 let nativeAutoAnswer = null; // 在原生來電畫面按了「接聽」：{ id, exp }，等網頁收到這通來電就自動接起
 
 if (NATIVE) {
@@ -36,11 +38,18 @@ if (NATIVE) {
     P.createChannel({ id: 'calls', name: '來電', description: '語音與視訊來電', importance: 5, visibility: 1, vibration: true }).catch?.(() => {});
   }
   P?.addListener('registration', ({ value }) => {
+    const changed = localStorage.getItem(PUSH_SVC.store) !== value;
     localStorage.setItem(PUSH_SVC.store, value);
-    apnsWaiter?.resolve(value); apnsWaiter = null;
+    if (apnsWaiter) { apnsWaiter.resolve(value); apnsWaiter = null; }
+    // 系統自己換了 token（或逾時後才拿到）：馬上重新登記，不然伺服器會一直送到舊的
+    else if ((changed || !pushSyncAt) && appReady() && S.settings.push) registerNativeToken(value).catch(() => {});
   });
   P?.addListener('registrationError', (err) => { apnsWaiter?.reject(new Error(err?.error || '註冊推播失敗')); apnsWaiter = null; });
   P?.addListener('pushNotificationActionPerformed', ({ notification }) => {
+    if (notification?.data?.open === 'friends') {
+      if (appReady()) openFriendsPage(); else pendingNativeFriends = true;
+      return;
+    }
     const id = Number(notification?.data?.chatId);
     if (!id) return;
     if (appReady()) { (S.chats.has(id) ? Promise.resolve() : loadChats()).then(() => openChat(id)); }
@@ -61,6 +70,8 @@ if (NATIVE) {
   // App 回到前景：清掉通知中心裡這個 App 的通知，並重新同步聊天室
   nativePlugin('App')?.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) return;
+    refreshNativeBars();
+    recheckNativePush();
     P?.removeAllDeliveredNotifications?.().catch?.(() => {});
     if (appReady()) { loadChats().then(() => { renderChatList(); updateBadges(); }).catch(() => {}); if (S.ws?.readyState !== WebSocket.OPEN) connectWS(); }
   });
@@ -119,6 +130,34 @@ function setAppBadge(n) {
   navigator.setAppBadge?.(n).catch?.(() => {});
 }
 
+/** 向系統要推播 token；同時要好幾次時共用同一個結果，才不會互相蓋掉而逾時 */
+let tokenPending = null;
+function nativePushToken() {
+  return tokenPending ||= new Promise((resolve, reject) => {
+    const mine = apnsWaiter = { resolve, reject };
+    setTimeout(() => { if (apnsWaiter === mine) apnsWaiter = null; reject(new Error(PUSH_SVC.timeout)); }, 20000);
+    nativePlugin('PushNotifications').register().catch(reject);
+  }).finally(() => { tokenPending = null; });
+}
+async function registerNativeToken(token) {
+  const callUi = await nativeHasCallUi();
+  await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false, ...(ANDROID ? { callUi } : {}) });
+  pushSyncAt = Date.now();
+  if (callUi) { nativeSyncCallSession(); nativeCheckCallSetup(); }
+  if (!ANDROID) registerVoip(token);
+}
+async function nativePushPermission() {
+  try { return (await nativePlugin('PushNotifications').checkPermissions()).receive; } catch { return 'unknown'; }
+}
+/** 回到 App 時：上次登記失敗或超過 12 小時就重新登記；之前沒給通知權限、後來到系統設定打開了，就自動開啟推播 */
+async function recheckNativePush() {
+  if (!appReady()) return;
+  if (localStorage.getItem('linkup.pushDenied') && await nativePushPermission() === 'granted') {
+    localStorage.removeItem('linkup.pushDenied');
+    S.settings.push = true; saveSettings();
+  }
+  if (S.settings.push && Date.now() - pushSyncAt > 12 * 3600e3) nativeEnablePush({ quiet: true });
+}
 /** 取得 APNs（iOS）或 FCM（Android）裝置 token（第一次會跳出系統的通知權限詢問） */
 async function nativeEnablePush({ quiet = false } = {}) {
   const P = nativePlugin('PushNotifications');
@@ -131,15 +170,7 @@ async function nativeEnablePush({ quiet = false } = {}) {
     return false;
   }
   try {
-    const token = await new Promise((resolve, reject) => {
-      apnsWaiter = { resolve, reject };
-      setTimeout(() => { if (apnsWaiter) { apnsWaiter = null; reject(new Error(PUSH_SVC.timeout)); } }, 20000);
-      P.register().catch(reject);
-    });
-    const callUi = await nativeHasCallUi();
-    await api('POST', PUSH_SVC.api, { token, preview: S.settings.pushPreview !== false, ...(ANDROID ? { callUi } : {}) });
-    if (callUi) { nativeSyncCallSession(); nativeCheckCallSetup(); }
-    if (!ANDROID) registerVoip(token);
+    await registerNativeToken(await nativePushToken());
     return true;
   } catch (e) {
     if (!quiet) toast('開啟推播失敗：' + e.message, 5000);
@@ -208,6 +239,7 @@ function takeNativeAutoAnswer(id) {
 
 /** 登入完成後：開啟冷啟動時點的通知 */
 function openPendingNativeChat() {
+  if (pendingNativeFriends) { pendingNativeFriends = false; openFriendsPage(); return; }
   if (!pendingNativeChat) return;
   const id = pendingNativeChat; pendingNativeChat = 0;
   (S.chats.has(id) ? Promise.resolve() : loadChats()).then(() => S.chats.has(id) && openChat(id));
@@ -216,11 +248,23 @@ function openPendingNativeChat() {
 /** 狀態列、底部導覽列的圖示顏色跟著 Lian 的主題（深色主題用白色圖示，淺色主題用深色圖示）。
  *  followSystem：主題設「跟隨系統」時，iOS 不強制，交給系統（不然網頁就收不到系統深淺色的變化）。
  *  舊版 App 沒有這個外掛，呼叫會被略過。 */
-let lastBars = '';
+let lastBars = '', barsArgs = null;
 function setNativeBars(dark, followSystem) {
   const p = NATIVE && nativePlugin('LianUi');
   const key = `${dark}|${followSystem}`;
+  barsArgs = [dark, followSystem];
   if (!p?.setBars || key === lastBars) return;
   lastBars = key;
+  // Android：Capacitor 內建的 SystemBars 會在手機切換深淺色、旋轉時把圖示改回它記住的顏色，
+  // 所以也要讓它記住我們的主題（LIGHT＝淺色背景、深色圖示）
+  if (ANDROID) nativePlugin('SystemBars')?.setStyle?.({ style: dark ? 'DARK' : 'LIGHT' }).catch?.(() => {});
   p.setBars({ dark: !!dark, followSystem: !!followSystem }).catch(() => { lastBars = ''; });
+}
+/** 系統可能改掉了圖示顏色：不管記錄，再設定一次 */
+function refreshNativeBars() { if (barsArgs) { lastBars = ''; setNativeBars(...barsArgs); } }
+if (ANDROID) {
+  let barsTimer;
+  const later = () => { clearTimeout(barsTimer); barsTimer = setTimeout(refreshNativeBars, 400); };
+  addEventListener('resize', later);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', later);
 }

@@ -53,6 +53,7 @@ function session(env) {
   const s = sessions[env];
   if (s && !s.closed && !s.destroyed) return s;
   const ns = http2.connect(HOSTS[env]);
+  ns.usedAt = Date.now();
   ns.on('error', () => {});
   ns.on('close', () => { if (sessions[env] === ns) delete sessions[env]; });
   ns.setTimeout(10 * 60e3, () => ns.close());
@@ -60,11 +61,28 @@ function session(env) {
   return ns;
 }
 
-function request(env, token, payload, collapseId, opts = {}) {
+// 閒置一陣子的連線可能已經被路由器或 Apple 默默切斷，直接送會卡到逾時：先 ping 確認，沒回應就換一條新的
+async function liveSession(env) {
+  const s = session(env);
+  if (Date.now() - s.usedAt > 30e3) {
+    const alive = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 2000);
+      try { s.ping((err) => { clearTimeout(timer); resolve(!err); }); } catch { clearTimeout(timer); resolve(false); }
+    });
+    if (!alive) drop(env, s);
+  }
+  const live = session(env);
+  live.usedAt = Date.now();
+  return live;
+}
+function drop(env, s) { if (sessions[env] === s) delete sessions[env]; s.destroy(); }
+
+async function request(env, token, payload, collapseId, opts = {}) {
+  const ns = await liveSession(env);
   return new Promise((resolve) => {
     let req;
     try {
-      req = session(env).request({
+      req = ns.request({
         ':method': 'POST', ':path': `/3/device/${token}`,
         authorization: `bearer ${authToken()}`,
         'apns-topic': opts.topic || bundleId, 'apns-push-type': opts.pushType || 'alert', 'apns-priority': '10',
@@ -74,13 +92,14 @@ function request(env, token, payload, collapseId, opts = {}) {
       });
     } catch (e) { return resolve({ status: 0, reason: e.message }); }
     let status = 0, data = '';
-    req.setTimeout(15000, () => { req.close(); resolve({ status: 0, reason: 'timeout' }); });
+    req.setTimeout(10000, () => { resolve({ status: 0, reason: 'timeout' }); drop(env, ns); });
     req.on('response', (h) => { status = h[':status']; });
     req.on('data', (c) => { data += c; });
     req.on('end', () => {
       let reason = '';
       try { reason = data ? JSON.parse(data).reason : ''; } catch { /* ignore */ }
-      resolve({ status, reason });
+      if (status === 403 && reason === 'ExpiredProviderToken') jwt = null; // 下次重新簽
+      resolve({ status, reason: reason || (status ? '' : '連線中斷') });
     });
     req.on('error', (e) => resolve({ status: 0, reason: e.message }));
     req.end(JSON.stringify(payload));
@@ -106,15 +125,17 @@ async function send(token, env, payload, collapseId, opts) {
   }
   const gone = last.status === 410 || (last.status === 400 && last.reason === 'BadDeviceToken');
   if (!gone) console.warn('APNs 推播失敗', last.status, last.reason);
-  return { ok: false, gone, reason: last.reason };
+  // retry：暫時性的問題（連線中斷、逾時、Apple 忙碌），呼叫端可以稍後再送
+  const retry = !last.status || last.status === 429 || last.status >= 500 || last.reason === 'ExpiredProviderToken';
+  return { ok: false, gone, retry, reason: last.reason };
 }
 
 /** 把共用的通知內容轉成 APNs 格式 */
-function toApns({ title, body, badge, chatId, threadId }) {
+function toApns({ title, body, badge, chatId, threadId, open }) {
   const aps = { alert: { title, body }, sound: 'default' };
   if (typeof badge === 'number') aps.badge = badge;
   if (threadId) aps['thread-id'] = threadId;
-  return { aps, chatId: chatId || null };
+  return { aps, chatId: chatId || null, ...(open ? { open } : {}) };
 }
 
 function close() { for (const s of Object.values(sessions)) s.close(); }

@@ -31,4 +31,14 @@ public class LianMessagingService extends MessagingService {
         }
         super.onMessageReceived(msg);
     }
+
+    /**
+     * Firebase 換了推播 token。App 沒打開時網頁收不到這件事，伺服器會一直送到舊的 token，通知就漏掉了，
+     * 所以在這裡直接向伺服器重新登記（這個方法在背景執行緒，可以連網路）。
+     */
+    @Override
+    public void onNewToken(@NonNull String token) {
+        super.onNewToken(token);
+        IncomingCall.registerPushToken(this, token);
+    }
 }

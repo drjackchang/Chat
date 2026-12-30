@@ -16,8 +16,31 @@ const Lock = (() => {
   const graceMs = () => (S.settings.lockAfter ?? 1) * 60000;
   const up = () => !!cur;
 
+  // Face ID／指紋：只有手機 App 有（LianBio 外掛），每台裝置自己開；記帳號 id，換帳號登入就不會沿用。
+  // 只用來打開 App 和聊天室；取消上鎖、變更或移除密碼仍然要輸入密碼。
+  const bioPlugin = () => (NATIVE ? nativePlugin('LianBio') : null);
+  const bioOn = () => !!(bioPlugin()?.authenticate && S.me?.hasPasscode && S.settings.lockBio === S.me.id);
+  const bioName = (type) => ({ face: ' Face ID ', touch: ' Touch ID ', optic: ' Optic ID ' }[type] || '指紋或臉部辨識');
+  async function bioAsk(reason) {
+    try {
+      return await bioPlugin().authenticate({ title: t(reason), reason: ANDROID ? '' : t(reason), cancel: t('輸入密碼') });
+    } catch { return { ok: false, code: 'failed' }; }
+  }
+  /** 鎖定畫面自動叫出辨識；沒通過就留在密碼畫面 */
+  async function bioUnlock(auto) {
+    const mine = cur;
+    if (!mine || mine.bioBusy || (auto && document.querySelector('.call-ov'))) return;
+    mine.bioBusy = true;
+    const r = await bioAsk(mine.title);
+    mine.bioBusy = false;
+    if (cur !== mine) return;
+    if (r?.ok) return finish(true);
+    if (r?.code === 'lockout') mine.note?.('辨識失敗太多次，請輸入密碼');
+    else if (r?.code === 'unavailable') mine.note?.('這台手機目前不能用生物辨識，請輸入密碼');
+  }
+
   /** 數字鍵盤畫面。submit(code) 回傳 true 表示通過；丟出錯誤就顯示訊息並清空。 */
-  function pad({ title, sub, submit, cancel, forgot }) {
+  function pad({ title, sub, submit, cancel, forgot, bio }) {
     let code = '', busy = false;
     const dots = h('div', { class: 'lock-dots', 'aria-hidden': 'true' }, Array.from({ length: LEN }, () => h('i')));
     const msg = h('div', { class: 'lock-msg', role: 'alert' });
@@ -44,8 +67,9 @@ const Lock = (() => {
         cancel ? h('button', { type: 'button', class: 'lock-key text', onclick: cancel }, '取消') : h('span'),
         key('0'),
         h('button', { type: 'button', class: 'lock-key text', 'aria-label': t('刪除一個數字'), onclick: () => press('del') }, icon('back'))),
+      bio ? h('button', { type: 'button', class: 'lock-link', onclick: bio }, t(`使用${t(bioName(S.settings.lockBioType))}`.trim())) : null,
       forgot ? h('button', { type: 'button', class: 'lock-link', onclick: forgot }, '忘記密碼？') : null);
-    return { el, onKey: (e) => {
+    return { el, note: (s) => { msg.textContent = t(s); }, onKey: (e) => {
       if (/^\d$/.test(e.key)) press(e.key);
       else if (e.key === 'Backspace') press('del');
       else if (e.key === 'Escape') cancel?.();
@@ -62,7 +86,7 @@ const Lock = (() => {
     e.stopPropagation();
   }, true);
 
-  function show(view) { cur.onKey = view.onKey || null; cur.el.replaceChildren(view.el); }
+  function show(view) { cur.onKey = view.onKey || null; cur.note = view.note || null; cur.el.replaceChildren(view.el); }
   function begin(state) {
     document.activeElement?.blur?.();
     if (typeof closeMenu === 'function') closeMenu();
@@ -119,8 +143,9 @@ const Lock = (() => {
     input.focus();
   }
 
-  /** 要求輸入解鎖密碼；通過回傳密碼（字串），取消回傳 null。畫面已經在了就一起等同一次輸入 */
+  /** 要求輸入解鎖密碼；通過回傳密碼（字串；用 Face ID 或指紋通過回傳 true），取消回傳 null。畫面已經在了就一起等同一次輸入 */
   function ask({ title, sub, app = false, chat = null }) {
+    const bio = (app || chat) && bioOn();
     if (cur && !cur.verify) return Promise.resolve(null); // 正在設定密碼
     if (!cur) begin({ verify: true });
     // App 鎖不能取消；原本只是聊天室鎖的話，換成 App 鎖
@@ -129,11 +154,12 @@ const Lock = (() => {
       cur.app = app; cur.title = title; cur.chat = chat;
       const cancel = app ? null : () => finish(null);
       cur.back = cancel;
-      const main = () => show(pad({ title, sub, cancel, forgot: () => forgotView(main, finish), submit: async (code) => {
+      const main = () => show(pad({ title, sub, cancel, bio: bio ? () => bioUnlock(false) : null, forgot: () => forgotView(main, finish), submit: async (code) => {
         await api('POST', '/api/me/passcode/verify', { code });
         finish(code);
       } }));
       main();
+      if (bio) bioUnlock(true);
     }
     return new Promise((resolve) => cur.waiters.push(resolve));
   }
@@ -186,8 +212,9 @@ const Lock = (() => {
     // 切到背景就先把畫面隱藏，讓多工畫面的縮圖盡量不露出內容
     if (appOn() || chatNeedsLock()) root.classList.add('lock-cover');
   }
-  function onReturn(leftAt) {
-    if (!cur && Date.now() - leftAt >= graceMs()) {
+  function onReturn() {
+    // hidAt 是 0 代表離開時就在鎖定畫面（例如辨識視窗蓋上來），剛解鎖不用再問一次
+    if (!cur && hidAt && Date.now() - hidAt >= graceMs()) {
       if (appOn()) askApp();
       else if (chatNeedsLock()) relockChat();
     }
@@ -232,6 +259,31 @@ const Lock = (() => {
     cur.back(); return true;
   }
 
+  /** 設定頁的 Face ID／指紋開關；舊版 App 沒有外掛就提示更新 */
+  function bioRow(redraw) {
+    if (!NATIVE || !S.me.hasPasscode) return null;
+    const P = bioPlugin();
+    if (!P?.available) return h('p', { class: 'push-why sound-note' }, '更新 Lian App 後，可以用 Face ID 或指紋解鎖。');
+    const name = h('div', { class: 'row-label' });
+    const label = (type, sub) => name.replaceChildren(t(`用${t(bioName(type))}解鎖`), h('small', {}, sub));
+    const box = h('input', { type: 'checkbox', checked: bioOn(), disabled: true, onchange: async () => {
+      if (!box.checked) { S.settings.lockBio = 0; saveSettings(); return redraw(); }
+      const info = await P.available().catch(() => null);
+      if (info?.available && await ask({ title: '密碼鎖', sub: '輸入解鎖密碼' })) {
+        const r = await bioAsk('開啟生物辨識解鎖');
+        if (r?.ok) { S.settings.lockBio = S.me.id; S.settings.lockBioType = info.type; saveSettings(); }
+        else if (r?.code !== 'cancel') toast('辨識沒有通過，請再試一次');
+      }
+      redraw();
+    } });
+    label('', '');
+    P.available().then((i) => {
+      box.disabled = !i.available && !bioOn();
+      label(i.type, i.available ? '比對由手機完成，Lian 不會拿到你的臉部或指紋資料' : '請先在手機的系統設定裡設定，並允許 Lian 使用');
+    }).catch(() => {});
+    return h('label', { class: 'toggle-row' }, name, h('span', { class: 'switch' }, box, h('span')));
+  }
+
   function settingsCard() {
     const has = S.me.hasPasscode;
     const redraw = () => { if (S.view === 'settings') renderSettings(); };
@@ -245,6 +297,7 @@ const Lock = (() => {
       h('label', { class: 'toggle-row' },
         h('div', { class: 'row-label' }, '打開 Lian 時要輸入密碼', h('small', {}, '只套用在這台裝置')),
         h('span', { class: 'switch' }, box, h('span'))),
+      bioRow(redraw),
       has ? h('div', { class: 'field' }, h('span', {}, '離開多久後上鎖'), h('div', { class: 'seg' },
         [[0, '立即'], [1, '1 分鐘'], [5, '5 分鐘'], [30, '30 分鐘']].map(([v, label]) =>
           h('button', { class: (S.settings.lockAfter ?? 1) === v ? 'on' : '', onclick: () => { S.settings.lockAfter = v; saveSettings(); redraw(); } }, label)))) : null,
@@ -266,7 +319,7 @@ const Lock = (() => {
           if (!code) return;
           try {
             const { user } = await api('POST', '/api/me/passcode/remove', { code });
-            S.me = user; S.settings.appLock = false; saveSettings(); toast('解鎖密碼已移除');
+            S.me = user; S.settings.appLock = false; S.settings.lockBio = 0; saveSettings(); toast('解鎖密碼已移除');
           } catch (e) { toast(e.message); }
           redraw();
         } }, '移除解鎖密碼')) : null);

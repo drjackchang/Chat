@@ -63,7 +63,7 @@ const ChatBg = (() => {
   }
   // 背景畫在整個聊天區（.main），訊息列表、輸入中提示那一條都一致；手機頂端狀態列那一段維持標題列的顏色
   function paint(el, bg) {
-    el.style.background = bg ? `linear-gradient(var(--sheet, var(--panel)), var(--sheet, var(--panel))) top / 100% env(safe-area-inset-top, 0px) no-repeat, ${bg.css}` : '';
+    el.style.background = bg ? `linear-gradient(var(--bar-strip, var(--sheet, var(--panel))), var(--bar-strip, var(--sheet, var(--panel)))) top / 100% env(safe-area-inset-top, 0px) no-repeat, ${bg.css}` : '';
     el.classList.toggle('has-bg', !!bg);
     el.classList.toggle('bg-dark', !!bg?.dark);
   }

@@ -17,6 +17,7 @@ class LianBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LianFilesPlugin())
         bridge?.registerPluginInstance(LianSharePlugin())
         bridge?.registerPluginInstance(LianUiPlugin())
+        bridge?.registerPluginInstance(LianBioPlugin())
     }
 }
 

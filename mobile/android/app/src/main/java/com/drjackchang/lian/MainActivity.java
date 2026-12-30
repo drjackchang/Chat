@@ -33,6 +33,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LianFilesPlugin.class);
         registerPlugin(LianSharePlugin.class);
         registerPlugin(LianUiPlugin.class);
+        registerPlugin(LianBioPlugin.class);
+        registerPlugin(LianNotifPlugin.class);
         showOverLockIfAnswering(getIntent());
         super.onCreate(savedInstanceState);
         LianSharePlugin.accept(this, getIntent());

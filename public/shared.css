@@ -447,3 +447,18 @@ html { touch-action: manipulation; }
 .lock-link { margin-top: 18px; padding: 8px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .lock-row { display: flex; gap: 10px; }
 @media (max-height: 620px) { .lock-pad { gap: 6px 22px; } .lock-pad > * { height: 54px; } .lock-key { border-radius: 27px; } .lock-link { margin-top: 6px; } }
+
+/* 霓光風的標題列是透明的：背景直接延伸到狀態列底下，不留一條白色；背景和主題深淺相反時保留，時間、電量才看得清楚 */
+html[data-style="neon"][data-theme="light"] .main.has-bg:not(.bg-dark), html[data-style="neon"][data-theme="dark"] .main.bg-dark { --bar-strip: transparent; }
+
+/* 檢查通知 */
+.push-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.push-check { display: flex; flex-direction: column; gap: 14px; min-height: 120px; }
+.pc-row { display: flex; align-items: flex-start; gap: 10px; }
+.pc-row .mid { flex: 1; min-width: 0; }
+.pc-row b { display: block; font-weight: 600; line-height: 22px; }
+.pc-row small { display: block; color: var(--muted); font-size: .84em; line-height: 1.5; overflow-wrap: anywhere; }
+.pc-row .btn { flex: none; }
+.pc-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #fff; background: #15803d; }
+.pc-row.warn .pc-dot { background: #b45309; }
+.pc-row.bad .pc-dot { background: #dc2626; }
