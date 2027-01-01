@@ -315,6 +315,11 @@ Lian 是一套可以取代 LINE 的**自架通訊軟體**。所有資料都存�
 - QR code 加入（`events.join_token`，網址 `/#join=`）：主揪和共同主揪可以出示、換新、停用；掃描後先看內容再按「加入」，不用是好友。主揪可以移除成員，移除時 QR code 會失效。
 - 修正：對話框按鈕的 onClick 回傳 false（視窗留著）時，按鈕會一直停用；「重設 QR code」「從相片讀取」也受影響。
 
+### 通話中途沒聲音、Pixel 拍照變相簿（2027-01-01，Windows）
+- 網頁（`public/calls.js`）：斷線時不再直接結束，由撥出方重送 offer（ICE restart）重新連線，最多 30 秒；每 5 秒檢查麥克風和播放，停掉就重新取得或重新播放；通話中用 Wake Lock 保持螢幕亮著。通話步驟改成保留開頭和最近的紀錄，並記下「App 到背景」「連線恢復」。
+- Android 1.2.1（versionCode 7）：新增 `CallService` 前景服務（microphone、camera），螢幕關掉或切到別的 App 時通話繼續；通話中螢幕不自動關。Manifest 加上 `<queries>`（IMAGE_CAPTURE、VIDEO_CAPTURE），否則 Android 11 以上有些手機查不到相機，會退回選檔。
+- iOS（要在 Mac 建新的 Build，還沒編譯過）：`UIBackgroundModes` 加 `audio`，通話中不自動鎖定。
+
 ## 三、技術架構
 
 | 項目 | 內容 |

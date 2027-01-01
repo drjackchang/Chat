@@ -9,7 +9,9 @@ const CALL = { cur: null, ice: null, tone: null, ck: { incoming: new Set(), answ
 function step(c, s) {
   if (!c) return;
   const log = (c.steps ||= []);
-  if (log.length < 60) log.push(`${((Date.now() - (c.t0 || Date.now())) / 1000).toFixed(1)}s ${s}`);
+  log.push(`${((Date.now() - (c.t0 || Date.now())) / 1000).toFixed(1)}s ${s}`);
+  // 通話很久時留下開頭和最近的紀錄：「講到一半沒聲音」要看的是最後那幾步
+  if (log.length > 60) log.splice(20, 1);
 }
 
 async function iceConfig() {
@@ -160,14 +162,103 @@ async function createPeer(c) {
     if (st === 'connected') {
       clearTimeout(c.connectTimer);
       if (c.state !== 'active') onCallActive(c);
+      if (c.lostAt) { step(c, `連線：恢復（斷了 ${Math.round((Date.now() - c.lostAt) / 1000)} 秒）`); c.lostAt = 0; clearTimeout(c.repairTimer); c.repairTimer = null; }
       c.weak = false; renderCallUI();
     } else if (st === 'disconnected') { c.weak = true; renderCallUI(); }
-    else if (st === 'failed') callFailed(c, 'failed');
+    else if (st === 'failed' && !c.startedAt) callFailed(c, 'failed');
+    if (c.startedAt && (st === 'disconnected' || st === 'failed')) repairLink(c);
   };
   return pc;
 }
+// ── 通話中斷線（例如 Wi-Fi 換成行動網路）：保留通話，重新找一條路連上；30 秒救不回來才結束
+// 一律由撥出方送新的 offer，避免兩邊同時送；接聽方先發現時請對方送
+const LINK_REPAIR_MS = 30000;
+function repairLink(c, now = false) {
+  if (c.repairTimer && !now) return;
+  c.lostAt ||= Date.now();
+  clearTimeout(c.repairTimer);
+  const attempt = async () => {
+    c.repairTimer = null;
+    if (CALL.cur !== c || !c.pc) return;
+    if (c.pc.connectionState === 'connected') { c.lostAt = 0; return; }
+    if (Date.now() - c.lostAt > LINK_REPAIR_MS) return callFailed(c, 'failed');
+    c.repairTimer = setTimeout(attempt, 6000);
+    try {
+      if (c.role === 'caller') await restartLink(c);
+      else if (S.ws?.readyState === 1) { step(c, '連線：請對方重新連線'); wsSend({ type: 'call_signal', callId: c.id, data: { restart: true } }); }
+    } catch (e) { step(c, '連線：重新連線失敗 ' + (e?.name || e)); }
+  };
+  // 短暫不穩通常幾秒內會自己恢復，先等一下；已經斷掉就馬上處理
+  c.repairTimer = setTimeout(attempt, now || c.pc?.connectionState === 'failed' ? 0 : 2500);
+}
+async function restartLink(c) {
+  if (S.ws?.readyState !== 1 || Date.now() - (c.restartAt || 0) < 4000) return;
+  c.restartAt = Date.now();
+  step(c, '連線：重新連線');
+  const servers = await iceConfig(); // 通話很久時轉接憑證可能過期，換新的
+  if (CALL.cur !== c || !c.pc) return;
+  try { c.pc.setConfiguration({ iceServers: servers }); } catch { /* 舊瀏覽器不支援就沿用 */ }
+  await c.pc.setLocalDescription(await c.pc.createOffer({ iceRestart: true }));
+  wsSend({ type: 'call_signal', callId: c.id, data: { sdp: c.pc.localDescription.toJSON() } });
+}
+
+// ── 通話中顧好聲音：每 5 秒檢查一次，麥克風被系統停掉就重新取得，對方的聲音停播就重新播放
+async function watchAudio(c) {
+  if (CALL.cur !== c || c.state !== 'active' || !c.pc) return;
+  playRemote(c);
+  const mic = c.local?.getAudioTracks()[0];
+  let sent = null, energy = null;
+  try {
+    (await c.pc.getStats()).forEach((x) => {
+      if (x.kind !== 'audio') return;
+      if (x.type === 'outbound-rtp') sent = x.packetsSent || 0;
+      if (x.type === 'media-source') energy = x.totalAudioEnergy ?? null;
+    });
+  } catch { return; }
+  if (CALL.cur !== c) return;
+  const old = c.watch || {};
+  const linked = c.pc.connectionState === 'connected';
+  const dead = !mic || mic.readyState !== 'live' || mic.muted;
+  // 真的麥克風一定有一點底噪；開著卻完全是 0，代表系統只給靜音
+  const silent = c.micOn && energy != null && old.energy === energy;
+  const stuck = linked && sent != null && old.sent === sent;
+  c.watch = { sent, energy, bad: dead || stuck || silent ? (old.bad || 0) + 1 : 0 };
+  if (!c.watch.bad || document.hidden) return;
+  // 連續兩次才處理；只有「完全靜音」的情況最多試 3 次，免得一直重開麥克風
+  if (c.watch.bad < 2 || (!dead && !stuck && (c.silentTries = (c.silentTries || 0) + 1) > 3)) return;
+  c.watch = null;
+  await renewMic(c, mic?.muted ? '被系統靜音' : dead ? '已停止' : stuck ? '沒有送出' : '只有靜音');
+}
+function playRemote(c) {
+  const el = c.video ? c.els?.remoteV : c.els?.remoteA;
+  if (!el || !c.remote || !el.paused) return;
+  step(c, '音訊：對方的聲音停播，重新播放');
+  attachRemote();
+}
+// 通話中不讓螢幕自動關掉（貼近耳朵時仍會由距離感測器關螢幕）：螢幕一關，系統就可能停掉麥克風
+async function keepAwake(c) {
+  if (!navigator.wakeLock || document.hidden || CALL.cur !== c || (c.wake && !c.wake.released)) return;
+  try {
+    const w = await navigator.wakeLock.request('screen');
+    if (CALL.cur === c) c.wake = w; else w.release();
+  } catch { /* 省電模式等情況會被拒絕 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  const c = CALL.cur;
+  if (!c?.startedAt) return;
+  step(c, document.hidden ? '音訊：App 到背景' : '音訊：App 回到前景');
+  if (document.hidden) return;
+  keepAwake(c); playRemote(c);
+  setTimeout(() => watchAudio(c), 1000);
+  setTimeout(() => watchAudio(c), 2500);
+});
+window.addEventListener('online', () => { const c = CALL.cur; if (c?.startedAt && c.pc?.connectionState !== 'connected') repairLink(c, true); });
+
 function onCallActive(c) {
   c.state = 'active'; c.startedAt = Date.now();
+  clearInterval(c.watchTimer);
+  c.watchTimer = setInterval(() => watchAudio(c), 5000);
+  keepAwake(c);
   wsSend({ type: 'call_connected', callId: c.id });
   clearInterval(c.statsTimer);
   setTimeout(() => sampleCallStats(c), 4000);
@@ -186,18 +277,27 @@ async function reviveMic(c) {
     const old = c.local?.getAudioTracks()[0];
     const stuck = sent === (c.micSent || 0) || !old || old.readyState !== 'live' || old.muted;
     c.micSent = sent;
-    if (!stuck || !live()) return;
-    step(c, `音訊：麥克風沒有送出聲音（${sent}），重新取得`);
-    const fresh = (await getMedia(false)).getAudioTracks()[0];
-    const sender = c.pc.getSenders().find((x) => x.track?.kind === 'audio');
-    if (!live() || !sender) { fresh.stop(); return; }
-    fresh.enabled = c.micOn !== false;
-    await sender.replaceTrack(fresh);
-    if (old) { c.local.removeTrack(old); old.stop(); }
-    c.local.addTrack(fresh);
-    attachRemote();
-    step(c, '音訊：麥克風已重新取得');
+    if (stuck && live()) await swapMic(c, `沒有送出聲音（${sent}）`);
   } catch (e) { step(c, '音訊：重新取得麥克風失敗 ' + (e?.name || e)); } finally { c.reviving = false; }
+}
+async function renewMic(c, why) {
+  if (c.reviving) return;
+  c.reviving = true;
+  try { await swapMic(c, why); } catch (e) { step(c, '音訊：重新取得麥克風失敗 ' + (e?.name || e)); } finally { c.reviving = false; }
+}
+async function swapMic(c, why) {
+  const live = () => CALL.cur === c && c.state === 'active' && !!c.pc;
+  const old = c.local?.getAudioTracks()[0];
+  step(c, `音訊：麥克風${why}，重新取得`);
+  const fresh = (await getMedia(false)).getAudioTracks()[0];
+  const sender = c.pc.getSenders().find((x) => x.track?.kind === 'audio');
+  if (!live() || !sender) { fresh.stop(); return; }
+  fresh.enabled = c.micOn !== false;
+  await sender.replaceTrack(fresh);
+  if (old) { c.local.removeTrack(old); old.stop(); }
+  c.local.addTrack(fresh);
+  attachRemote();
+  step(c, '音訊：麥克風已重新取得');
 }
 const candType = (line) => (/ typ (\w+)/.exec(line || '') || [])[1] || '?';
 // 連線失敗：告訴伺服器卡在哪裡（記在 NAS 日誌），方便判斷是網路擋住還是程式問題
@@ -265,7 +365,8 @@ async function handleCallEvent(ev) {
     }
     case 'call_signal': {
       if (!c || c.id !== ev.callId || !c.pc) return;
-      const { sdp, candidate } = ev.data || {};
+      const { sdp, candidate, restart } = ev.data || {};
+      if (restart) { if (c.role === 'caller' && c.startedAt) { step(c, '連線：對方要求重新連線'); await restartLink(c); } break; }
       if (sdp) c.diag.sdp++;
       if (candidate) { const typ = candType(candidate.candidate); c.diag.remote[typ] = (c.diag.remote[typ] || 0) + 1; }
       if (sdp) {
@@ -311,6 +412,7 @@ async function handleCallEvent(ev) {
 function callOnReconnect() {
   const c = CALL.cur;
   if (c?.id && c.state !== 'incoming') wsSend({ type: 'call_rejoin', callId: c.id });
+  if (c?.startedAt && c.pc && c.pc.connectionState !== 'connected') repairLink(c, true);
 }
 
 function endCallLocal() {
@@ -320,8 +422,9 @@ function endCallLocal() {
   // 接了卻沒連上：把步驟送到伺服器日誌
   if (c.id && c.state === 'connecting' && !c.startedAt) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: c.steps || [] });
   // 原生 App 的通話：音訊路徑（聽筒、擴音、藍牙）也送到伺服器日誌，方便查「聽不到聲音」
-  else if (c.id && c.nativeStarted) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: (c.steps || []).filter((x) => /音訊|audio/.test(x)).slice(-40) });
-  clearTimeout(c.connectTimer); clearInterval(c.statsTimer);
+  else if (c.id && c.nativeStarted) wsSend({ type: 'call_diag', callId: c.id, role: c.role, steps: (c.steps || []).filter((x) => /音訊|audio|連線|斷線|失敗/.test(x)).slice(-40) });
+  clearTimeout(c.connectTimer); clearInterval(c.statsTimer); clearInterval(c.watchTimer); clearTimeout(c.repairTimer);
+  c.wake?.release?.().catch?.(() => {});
   nativeCallEnd(c);
   if (c.role === 'callee' && c.id) nativeCall()?.clearIncoming?.({ callId: c.id }).catch?.(() => {});
   if (c.id && !ANDROID) {

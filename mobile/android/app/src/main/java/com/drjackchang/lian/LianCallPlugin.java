@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
+import android.view.WindowManager;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -169,6 +170,8 @@ public class LianCallPlugin extends Plugin {
             // 預設：語音走聽筒、視訊走擴音；但已經接著耳機或藍牙時優先用它們
             wanted = (video && findExternal() == null) ? "speaker" : "earpiece";
             registerCallbacks();
+            CallService.start(getContext(), video);
+            keepScreenOn(true);
             setVolumeStream(AudioManager.STREAM_VOICE_CALL);
             String route = applyRoute();
             lastRoute = route;
@@ -468,6 +471,8 @@ public class LianCallPlugin extends Plugin {
         lastRoute = null;
         unregisterCallbacks();
         releaseProximity();
+        CallService.stop(getContext());
+        keepScreenOn(false);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 am.clearCommunicationDevice();
@@ -485,6 +490,15 @@ public class LianCallPlugin extends Plugin {
             MainActivity a = (MainActivity) getActivity();
             a.runOnUiThread(() -> a.setOverLock(false));
         }
+    }
+
+    /** 通話中螢幕不要自動關掉（貼近耳朵時仍由距離感測器關） */
+    private void keepScreenOn(boolean on) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
     }
 
     /** 通話中按音量鍵調整通話音量 */

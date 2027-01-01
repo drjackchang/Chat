@@ -47,6 +47,11 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
+        <!-- 通話中：螢幕關掉或切到別的 App 時，麥克風和聲音要繼續 -->
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" />
         <receiver android:name=".CallActionReceiver" android:exported="false" />
         <!-- 推播改由自己的服務接收（來電 data 推播自己顯示，其他交給 Capacitor 外掛） -->
         <service
@@ -80,6 +85,16 @@
             android:value="messages" />
     </application>
 
+    <!-- Android 11 以上要先宣告才查得到相機 App；沒有宣告時，有些手機（例如 Pixel）按「拍照」「錄影」會變成開相簿 -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -92,6 +107,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- 語音通話靠近臉自動關螢幕 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 通話中的前景服務（CallService） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Android 13 以上顯示通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 來電：鎖定時全螢幕顯示、響鈴時震動 -->

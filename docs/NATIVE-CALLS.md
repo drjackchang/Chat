@@ -56,6 +56,7 @@
   - 伺服器目前只會送 Web Push 和 Apple 推播，所以需要在 `server.js` 加上 FCM 發送（HTTP v1 API + 服務帳戶金鑰），做法比照現有的 `apns_tokens`：新增 `fcm_tokens` 資料表和 `/api/push/fcm` 註冊 API。
   - 網頁端在 `public/native.js` 依平台選擇 APNs 或 FCM。
   - 這部分會動到伺服器，請在 Android 那個 chat 一起做，做完記得在 NAS 重建。
+- **通話中的前景服務**：`start` 時啟動 `CallService`（通知列顯示「通話中」），`end` 時停止。沒有它，App 到背景後系統會停掉麥克風。
 - **實作說明**：
   - 外掛在 `mobile/android/app/src/main/java/com/drjackchang/lian/LianCallPlugin.java`。
   - 視訊通話開始時，若已接著耳機或藍牙就先走它們，否則走擴音。

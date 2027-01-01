@@ -104,6 +104,8 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
         let enabled = call.getBool("enabled") ?? false
         DispatchQueue.main.async {
             UIDevice.current.isProximityMonitoringEnabled = enabled
+            // 網頁只在通話中呼叫這個方法：通話時不要自動鎖定，end() 時恢復
+            UIApplication.shared.isIdleTimerDisabled = true
             // 沒有感測器的裝置設成 true 之後仍然是 false
             call.resolve(["enabled": UIDevice.current.isProximityMonitoringEnabled])
         }
@@ -115,6 +117,7 @@ public class LianCallPlugin: CAPPlugin, CAPBridgedPlugin {
             self.active = false
             self.lastReported = nil
             UIDevice.current.isProximityMonitoringEnabled = false
+            UIApplication.shared.isIdleTimerDisabled = false
             if wasActive {
                 let session = AVAudioSession.sharedInstance()
                 try? session.overrideOutputAudioPort(.none)
