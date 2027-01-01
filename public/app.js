@@ -21,6 +21,7 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  tasks: '<path d="m3 6 1.6 1.6L7.5 4.7"/><path d="m3 13 1.6 1.6 2.9-2.9"/><circle cx="5" cy="19.5" r="1"/><line x1="11" y1="6.5" x2="21" y2="6.5"/><line x1="11" y1="13.5" x2="21" y2="13.5"/><line x1="11" y1="19.5" x2="21" y2="19.5"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
   phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
@@ -122,7 +123,7 @@ const S = {
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
   settings: Object.assign({ theme: 'auto', style: 'clean', palette: 'violet', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true, soundType: 'ding' },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
-  menu: null, listTab: 'chats', // 聊天列表顯示「聊天」或「活動」
+  menu: null, listTab: 'chats', // 聊天列表顯示「聊天」或「活動與專案」
 };
 const R = {}; // DOM refs
 
@@ -445,7 +446,7 @@ function renderWelcome() {
     h('p', { class: 'lead' }, online.length ? `${online.length} 位朋友現在在線上` : '你的對話，只存在你自己的伺服器。'),
     online.length ? h('div', { class: 'online-row' }, online.slice(0, 8).map((id) => { const u = userOf(id); return h('button', { title: u.displayName, onclick: () => openDirect(id) }, avatar(u.avatar, u.displayName, id, 46, true), h('small', {}, u.displayName)); })) : null,
     h('div', { class: 'tiles' },
-      tile('network', '人脈網絡', '從圈子、專案、交友圈找人', () => { setView('people'); openNetwork(); }),
+      tile('network', '人脈網絡', '從圈子、公司、標籤找人', () => { setView('people'); openNetwork(); }),
       tile('group', '建立圈子', '把人分進不同的生活圈', () => circleEditor()),
       tile('userPlus', '加好友', '掃 QR code 或用 ID 搜尋', findPeopleModal),
       tile('edit', '我的筆記', '只有你看得到的空間', openNote)),
@@ -474,7 +475,7 @@ function renderSide() {
     R.sideList = h('div', { class: 'side-body' });
     R.side.replaceChildren(
       h('div', { class: 'side-head' }, h('h2', {}, '聊天'), h('div', {},
-        iconBtn('calendar', () => eventModal(), '建立活動'), iconBtn('group', newGroupModal, '建立群組'), iconBtn('userPlus', findPeopleModal, '加好友'))),
+        iconBtn('calendar', () => eventModal(), '建立活動或專案'), iconBtn('group', newGroupModal, '建立群組'), iconBtn('userPlus', findPeopleModal, '加好友'))),
       h('div', { class: 'side-search' }, icon('search'), R.sideSearch),
       R.listTabs = h('div', { class: 'seg list-tabs' }),
       R.chatFilters = h('div', { class: 'filter-row' + (S.listTab === 'events' ? ' hidden' : '') }),
@@ -566,7 +567,7 @@ function renderChatList() {
         h('div', {}, highlight(m.text, R.sideSearch.value.trim()))));
     }
   }
-  if (!out.length) out.push(h('div', { class: 'empty' }, term ? '找不到結果' : inEvents ? '還沒有活動。點右上角的日曆圖示，約大家出來吧！' : (S.circle || S.chatFilter === 'unread') ? '這個篩選下沒有聊天' : '還沒有聊天，去「人脈」找朋友聊聊吧！'));
+  if (!out.length) out.push(h('div', { class: 'empty' }, term ? '找不到結果' : inEvents ? '還沒有活動或專案。點右上角的日曆圖示，開始第一個吧！' : (S.circle || S.chatFilter === 'unread') ? '這個篩選下沒有聊天' : '還沒有聊天，去「人脈」找朋友聊聊吧！'));
   R.sideList.replaceChildren(...out);
 }
 
@@ -1595,6 +1596,10 @@ async function renderInfo() {
   const chat = S.chats.get(S.active);
   if (!S.showInfo || !chat) { R.info.classList.add('hidden'); return; }
   R.info.classList.remove('hidden');
+  if (patchEventInfo(chat)) return;
+  const old = R.info.querySelector('.info-body'), keepTop = old && R.info.dataset.chat === String(chat.id) ? old.scrollTop : 0;
+  const typing = !!document.activeElement?.matches?.('.ev-task-add input') && R.info.dataset.chat === String(chat.id);
+  R.info.dataset.chat = chat.id;
   const meta = chatMeta(chat);
   const media = h('div', { class: 'media-grid' });
   const files = h('div');
@@ -1614,7 +1619,7 @@ async function renderInfo() {
       typeof ChatBg !== 'undefined' ? infoAction('背景', 'image', false, () => ChatBg.open(chat)) : null,
       chat.type === 'group' ? infoAction('邀請', 'userPlus', false, () => addMembersModal(chat)) : null,
       chat.type === 'group' && !chat.event ? infoAction('改名', 'edit', false, () => renameGroup(chat)) : null,
-      chat.type === 'group' && !chat.event ? infoAction('辦活動', 'calendar', false, () => eventModal({ group: chat })) : null),
+      chat.type === 'group' && !chat.event ? infoAction('活動／專案', 'calendar', false, (e) => groupEventMenu(chat, e)) : null),
     chat.event ? eventInfo(chat) : null,
     chat.type === 'group' ? [
       h('div', { class: 'section-title' }, `成員 ${chat.members.length}`),
@@ -1628,8 +1633,10 @@ async function renderInfo() {
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
       if (!(await confirmBox(`確定要退出「${chat.name}」嗎？`))) return;
       try { await api('DELETE', `/api/chats/${chat.id}/members/me`); } catch (e) { toast(e.message); }
-    } }, chat.event ? '退出活動' : '退出群組')) : null);
+    } }, chat.event ? (evProject(chat.event) ? '退出專案' : '退出活動') : '退出群組')) : null);
   R.info.replaceChildren(h('div', { class: 'side-head' }, h('h2', { style: { fontSize: '1.1em' } }, '聊天室資訊'), iconBtn('x', toggleInfo, '關閉')), body);
+  body.scrollTop = keepTop;
+  if (typing) body.querySelector('.ev-task-add input')?.focus({ preventScroll: true });
   try {
     const { messages } = await api('GET', `/api/chats/${chat.id}/media`);
     const vis = messages.filter((m) => m.type === 'image' || m.type === 'video');

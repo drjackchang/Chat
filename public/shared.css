@@ -513,3 +513,31 @@ html[data-theme="dark"] .event-item.ended .ev-date { color: var(--muted); }
 /* 資訊頁的按鈕有 7 個以上（群組）時排成兩排，不擠在一起 */
 .info-actions:has(> :nth-child(7)) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 6px; justify-items: center; }
 .info-actions:has(> :nth-child(7)) button { width: 100%; }
+/* ── 活動與專案：投票、分工 */
+.ev-date .icon { width: 22px; height: 22px; }
+.ev-seg { margin-bottom: 12px; }
+.ev-seg button { min-height: 38px; }
+.ev-box { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.ev-box-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.ev-box-head small, .ev-opt small, .ev-task small { color: var(--muted); }
+.ev-opt, .ev-task { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 0; }
+.ev-opt > label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.ev-opt b, .ev-opt small, .ev-task small { display: block; line-height: 1.45; overflow-wrap: anywhere; }
+.ev-opt b { font-size: .92em; }
+.ev-opt small.best { color: var(--text); font-weight: 600; }
+.ev-box input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.ev-box .btn { flex: none; }
+.ev-box .btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ev-task .t { flex: 1; min-width: 0; cursor: pointer; line-height: 1.45; overflow-wrap: anywhere; }
+.ev-task.done .t > span { text-decoration: line-through; color: var(--muted); }
+.ev-task .late { color: #c8323c; }
+html[data-theme="dark"] .ev-task .late { color: #ff8a8f; }
+.ev-task-add { display: flex; gap: 8px; margin-top: 8px; }
+.ev-task-add .input { flex: 1; min-width: 0; }
+.ev-opt-edit { padding: 10px 12px 0; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.ev-opt-head { display: flex; justify-content: space-between; align-items: center; min-height: 34px; font-size: .88em; }
+.ev-host-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.event-modal > .modal-body > .ev-times, .event-modal input[type=date] { min-width: 0; }
+.event-modal input[type=date] { width: 100%; }
+.circle-move { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px 8px; font-size: .84em; color: var(--muted); }
+.ev-btns a.btn { color: inherit; text-decoration: none; }

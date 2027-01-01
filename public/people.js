@@ -1,12 +1,13 @@
 'use strict';
 /* ───────────── Lian 人脈：圈子 × 聯絡人卡 × 網絡圖 ─────────────
- * 同一個人可以同時屬於多個圈子（人際關係／交友圈／專案），
+ * 同一個人可以同時屬於多個圈子（人際關係／交友圈），專案已經併入「活動與專案」，
  * 再加上公司、在哪認識、標籤、共同群組等「角度」，任何一個線索都能找到他。
  */
 
 const KINDS = {
   relation: { label: '人際關係', short: '人際', icon: '人', desc: '家人、同事、同學、鄰居' },
   social: { label: '交友圈', short: '交友', icon: '友', desc: '興趣社團、運動夥伴、朋友圈' },
+  // 舊資料：專案改到「活動與專案」，這裡只留著讓使用者一鍵搬過去
   project: { label: '專案', short: '專案', icon: '案', desc: '工作專案、活動籌備、短期任務' },
 };
 const CIRCLE_COLORS = ['#ef5a5a', '#f2994a', '#e6b422', '#27ae60', '#1fb5a6', '#2d9cdb', '#5b7cf0', '#9b6be0', '#e0609a', '#6b7a8f'];
@@ -127,7 +128,7 @@ function renderPeople() {
       iconBtn('userPlus', findPeopleModal, '加好友'),
       iconBtn('plus', () => circleEditor(), '新增圈子'))),
     h('div', { class: 'side-search' }, icon('search'), search),
-    h('div', { class: 'kind-tabs' }, [['all', '全部'], ['relation', '人際'], ['social', '交友'], ['project', '專案']].map(([k, l]) =>
+    h('div', { class: 'kind-tabs' }, [['all', '全部'], ['relation', '人際'], ['social', '交友']].map(([k, l]) =>
       h('button', { class: (S.peopleKind || 'all') === k ? 'on' : '', onclick: () => { S.peopleKind = k; renderPeople(); graphRefresh(); } }, l))),
     R.peopleList);
   drawPeopleList();
@@ -206,7 +207,8 @@ function circleSection(c) {
     iconBtn('chat', (e) => { e.stopPropagation(); openCircleChat(c); }, c.chatId ? '開啟圈子群組' : '建立圈子群組'),
     iconBtn('more', (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); circleMenu(c, r.left, r.bottom + 4); }, '更多'),
     h('span', { class: 'chev' + (isCollapsed ? '' : ' open') }, icon('back')));
-  return h('div', { class: 'circle-sec' }, head, isCollapsed ? null : h('div', { class: 'circle-body' },
+  const move = c.kind === 'project' ? h('div', { class: 'circle-move' }, h('span', {}, '專案現在放在「活動與專案」'), h('button', { class: 'btn small', onclick: () => circleToProject(c) }, '搬過去')) : null;
+  return h('div', { class: 'circle-sec' }, head, move, isCollapsed ? null : h('div', { class: 'circle-body' },
     members.length ? members.map((id) => personRow(id, null, c.id)) : h('div', { class: 'empty small' }, '還沒有成員', ' ',
       h('button', { class: 'btn small', onclick: () => circleEditor(c) }, '加入成員'))));
 }
@@ -261,7 +263,7 @@ function circleEditor(circle, presetKind) {
   const draw = () => {
     preview.style.setProperty('--c', st.color);
     preview.replaceChildren(h('span', {}, seal({ name: nameIn.value })), h('b', {}, nameIn.value || '新圈子'), h('small', {}, KINDS[st.kind].label));
-    kinds.replaceChildren(...Object.entries(KINDS).map(([k, v]) => h('button', { class: 'kind-card' + (st.kind === k ? ' on' : ''), onclick: () => { st.kind = k; draw(); } },
+    kinds.replaceChildren(...Object.entries(KINDS).map(([k, v]) => h('button', { class: 'kind-card' + (k === 'project' && circle?.kind !== 'project' ? ' hidden' : '') + (st.kind === k ? ' on' : ''), onclick: () => { st.kind = k; draw(); } },
       h('span', { class: 'ki' }, v.icon), h('b', {}, v.label), h('small', {}, v.desc))));
     colors.replaceChildren(...CIRCLE_COLORS.map((c) => h('button', { class: 'swatch' + (st.color === c ? ' on' : ''), style: { background: c }, onclick: () => { st.color = c; draw(); } })));
     emojis.replaceChildren(...CIRCLE_EMOJIS.map((e) => h('button', { class: st.emoji === e ? 'on' : '', onclick: () => { st.emoji = e; draw(); } }, e)));

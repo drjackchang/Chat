@@ -890,7 +890,7 @@ route('PATCH', '/api/chats/:id', ({ user, params, body }) => {
   if (body.name !== undefined && chat.type === 'group') {
     const name = String(body.name).trim().slice(0, 40);
     if (!name) fail(400, '名稱不可空白');
-    if (events.isEvent(chatId)) fail(400, '請用「編輯活動」修改活動名稱');
+    if (events.isEvent(chatId)) fail(400, '請在活動與專案的資訊裡按「編輯」修改名稱');
     q('UPDATE chats SET name = ? WHERE id = ?').run(name, chatId);
     postMessage(chatId, null, 'system', `${user.display_name} 將群組名稱改為「${name}」`);
     shared = true;
@@ -927,7 +927,7 @@ route('POST', '/api/chats/:id/members', ({ user, params, body }) => {
     added.push(u.display_name); addedIds.push(id);
   }
   if (added.length) {
-    postMessage(chatId, null, 'system', `${user.display_name} 邀請了 ${added.join('、')} 加入${isEvent ? '活動' : '群組'}`);
+    postMessage(chatId, null, 'system', `${user.display_name} 邀請了 ${added.join('、')} 加入${isEvent ? events.label(chatId) : '群組'}`);
     pushChatToMembers(chatId);
     if (isEvent) events.notifyInvited(chatId, user, addedIds);
   }
@@ -945,7 +945,7 @@ route('DELETE', '/api/chats/:id/members/me', ({ user, params }) => {
   if (memberIds(chatId).length === 0) {
     q('DELETE FROM chats WHERE id = ?').run(chatId);
   } else {
-    postMessage(chatId, null, 'system', `${user.display_name} 已退出${isEvent ? '活動' : '群組'}`);
+    postMessage(chatId, null, 'system', `${user.display_name} 已退出${isEvent ? events.label(chatId) : '群組'}`);
     events.afterLeave(chatId, user.id);
     pushChatToMembers(chatId);
   }
@@ -1364,7 +1364,7 @@ route('DELETE', '/api/me', ({ user, body }) => {
   unlinkUploads(files);
   for (const c of chats) {
     if (c.type === 'note' || !q('SELECT 1 FROM chats WHERE id = ?').get(c.id)) continue;
-    if (c.type === 'group') postMessage(c.id, null, 'system', `${user.display_name} 已刪除帳號並離開${events.isEvent(c.id) ? '活動' : '群組'}`);
+    if (c.type === 'group') postMessage(c.id, null, 'system', `${user.display_name} 已刪除帳號並離開${events.isEvent(c.id) ? events.label(c.id) : '群組'}`);
     events.ensureHost(c.id);
     for (const m of memberIds(c.id)) sendToUser(m, { type: 'chat_reload', chatId: c.id });
     pushChatToMembers(c.id);
