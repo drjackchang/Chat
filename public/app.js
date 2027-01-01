@@ -21,6 +21,7 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
   phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
   phoneOff: '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7a2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/>',
@@ -121,7 +122,7 @@ const S = {
   ws: null, wsRetry: 0, connected: false, hadConnected: false,
   settings: Object.assign({ theme: 'auto', style: 'clean', palette: 'violet', font: 'm', enterSend: true, push: false, pushPreview: true, sound: true, soundType: 'ding' },
     JSON.parse(localStorage.getItem('linkup.settings') || '{}')),
-  menu: null,
+  menu: null, listTab: 'chats', // 聊天列表顯示「聊天」或「活動」
 };
 const R = {}; // DOM refs
 
@@ -473,9 +474,10 @@ function renderSide() {
     R.sideList = h('div', { class: 'side-body' });
     R.side.replaceChildren(
       h('div', { class: 'side-head' }, h('h2', {}, '聊天'), h('div', {},
-        iconBtn('group', newGroupModal, '建立群組'), iconBtn('userPlus', findPeopleModal, '加好友'))),
+        iconBtn('calendar', () => eventModal(), '建立活動'), iconBtn('group', newGroupModal, '建立群組'), iconBtn('userPlus', findPeopleModal, '加好友'))),
       h('div', { class: 'side-search' }, icon('search'), R.sideSearch),
-      R.chatFilters = h('div', { class: 'filter-row' }),
+      R.listTabs = h('div', { class: 'seg list-tabs' }),
+      R.chatFilters = h('div', { class: 'filter-row' + (S.listTab === 'events' ? ' hidden' : '') }),
       R.sideList);
     renderChatFilters();
     renderChatList();
@@ -517,9 +519,13 @@ function highlight(text, term) {
 function renderChatList() {
   if (S.view !== 'chats' || !R.sideList) return;
   const term = R.sideSearch?.value.trim().toLowerCase() || '';
-  let list = sortedChats().filter(chatPassesFilter);
-  if (term) list = list.filter((c) => chatMeta(c).name.toLowerCase().includes(term));
-  const items = list.map((c) => {
+  renderListTabs();
+  const inEvents = S.listTab === 'events';
+  // 搜尋時聊天和活動一起找
+  let list = term ? sortedChats().filter((c) => (inEvents || chatPassesFilter(c)) && chatMeta(c).name.toLowerCase().includes(term))
+    : sortedChats().filter((c) => inEvents ? c.event : !c.event && chatPassesFilter(c));
+  const items = inEvents && !term ? eventListItems(list) : list.map((c) => {
+    if (c.event) return eventItem(c);
     const meta = chatMeta(c);
     const typers = [...(S.typing.get(c.id)?.keys() || [])];
     const pv = c.locked
@@ -560,7 +566,7 @@ function renderChatList() {
         h('div', {}, highlight(m.text, R.sideSearch.value.trim()))));
     }
   }
-  if (!out.length) out.push(h('div', { class: 'empty' }, term ? '找不到結果' : (S.circle || S.chatFilter === 'unread') ? '這個篩選下沒有聊天' : '還沒有聊天，去「人脈」找朋友聊聊吧！'));
+  if (!out.length) out.push(h('div', { class: 'empty' }, term ? '找不到結果' : inEvents ? '還沒有活動。點右上角的日曆圖示，約大家出來吧！' : (S.circle || S.chatFilter === 'unread') ? '這個篩選下沒有聊天' : '還沒有聊天，去「人脈」找朋友聊聊吧！'));
   R.sideList.replaceChildren(...out);
 }
 
@@ -740,6 +746,7 @@ async function openChat(id, jumpId) {
   const mentionId = chat.mentionId;
   S.active = id;
   if (S.view !== 'chats') { S.view = 'chats'; renderRail(); renderSide(); } else renderChatList();
+  syncListTab(chat);
   R.shell.classList.add('in-chat');
   renderMain();
   if (!S.msgs.has(id)) await loadMessages(id);
@@ -879,6 +886,7 @@ function renderMain() {
   R.headAv = h('div');
   R.headName = h('div', { class: 'n' });
   R.headSub = h('div', { class: 's' });
+  R.eventBar = h('div');
   R.pinBar = h('div');
   R.searchBar = h('div', { class: 'search-bar hidden' });
   R.msgList = h('div', { class: 'messages', onscroll: onMsgScroll });
@@ -902,7 +910,7 @@ function renderMain() {
     iconBtn('info', toggleInfo, '聊天室資訊'),
     iconBtn('x', () => leaveChat(), '關閉聊天（新訊息不會自動已讀）', 'close-chat-btn'));
   R.mentionBtn = h('button', { class: 'mention-btn hidden' }, '@ 有人提到你');
-  R.main.replaceChildren(head, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.mentionBtn, R.composer);
+  R.main.replaceChildren(head, R.eventBar, R.pinBar, R.searchBar, R.msgList, R.typingInd, R.newBtn, R.mentionBtn, R.composer);
   // 拖放上傳
   let dragDepth = 0; let hint = null;
   R.main.ondragenter = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (dragDepth++ === 0) { hint = h('div', { class: 'drop-hint' }, '放開以傳送檔案'); R.main.append(hint); } };
@@ -924,6 +932,7 @@ function renderChatHeader() {
   R.headSub.className = 's' + (typers.length ? ' typing' : '');
   R.headSub.textContent = t(typers.length ? (chat.type === 'group' ? `${typers.map((id) => userOf(id).displayName).join('、')} 正在輸入…` : '正在輸入…') : meta.sub);
   R.typingInd.replaceChildren(...(typers.length ? [h('span', { class: 'dots' }, h('span'), h('span'), h('span')), t(chat.type === 'group' ? `${userOf(typers[0]).displayName} 正在輸入` : '對方正在輸入')] : []));
+  renderEventBar();
   const pm = chat.pinnedMessage;
   R.pinBar.replaceChildren(...(pm && !pm.deleted ? [h('div', { class: 'pin-bar', onclick: () => jumpTo(pm.id) },
     icon('pin'), h('div', { class: 't' }, h('b', {}, userOf(pm.senderId).displayName + (LANG === 'en' ? ': ' : '：')), raw(preview(pm))),
@@ -1105,6 +1114,7 @@ function msgEl(m, prev, chat) {
     bubble = h('div', { class: 'bubble media' }, m.replyTo ? quoteEl(m.replyTo) : null, img);
   } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, mediaNode(m, () => sized(h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }), a(m))));
   else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, mediaNode(m, () => h('audio', { src: a(m).url, controls: true, preload: 'metadata' })));
+  else if (m.type === 'file' && a(m).event) bubble = h('div', { class: 'bubble' }, eventFileCard(a(m)));
   else if (m.type === 'file') {
     bubble = h('div', { class: 'bubble' }, h('a', { class: 'file-card', href: a(m).url, download: a(m).name },
       h('div', { class: 'fi' }, icon('file')),
@@ -1603,11 +1613,13 @@ async function renderInfo() {
       infoAction('搜尋', 'search', false, toggleSearch),
       typeof ChatBg !== 'undefined' ? infoAction('背景', 'image', false, () => ChatBg.open(chat)) : null,
       chat.type === 'group' ? infoAction('邀請', 'userPlus', false, () => addMembersModal(chat)) : null,
-      chat.type === 'group' ? infoAction('改名', 'edit', false, () => renameGroup(chat)) : null),
+      chat.type === 'group' && !chat.event ? infoAction('改名', 'edit', false, () => renameGroup(chat)) : null,
+      chat.type === 'group' && !chat.event ? infoAction('辦活動', 'calendar', false, () => eventModal({ group: chat })) : null),
+    chat.event ? eventInfo(chat) : null,
     chat.type === 'group' ? [
       h('div', { class: 'section-title' }, `成員 ${chat.members.length}`),
       chat.members.map((m) => { const u = userOf(m.id); return h('div', { class: 'chat-item', onclick: () => u.id !== S.me.id && profileModal(u) },
-        avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? t('（你）') : '')), h('div', { class: 'sub' }, presenceText(u)))); }),
+        avatar(u.avatar, u.displayName, u.id, 38, u.online), h('div', { class: 'mid' }, h('div', { class: 'name' }, u.displayName + (u.id === S.me.id ? t('（你）') : '')), h('div', { class: 'sub' }, presenceText(u))), eventAnswer(chat, u.id)); }),
     ] : null,
     h('div', { class: 'section-title' }, '相簿'), chatAlbumsSection(chat),
     chat.type !== 'note' ? h('div', { class: 'section-title' }, '標籤') : null, chat.type !== 'note' ? chatTagsSection(chat) : null,
@@ -1616,7 +1628,7 @@ async function renderInfo() {
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
       if (!(await confirmBox(`確定要退出「${chat.name}」嗎？`))) return;
       try { await api('DELETE', `/api/chats/${chat.id}/members/me`); } catch (e) { toast(e.message); }
-    } }, '退出群組')) : null);
+    } }, chat.event ? '退出活動' : '退出群組')) : null);
   R.info.replaceChildren(h('div', { class: 'side-head' }, h('h2', { style: { fontSize: '1.1em' } }, '聊天室資訊'), iconBtn('x', toggleInfo, '關閉')), body);
   try {
     const { messages } = await api('GET', `/api/chats/${chat.id}/media`);

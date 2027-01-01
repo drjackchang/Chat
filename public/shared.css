@@ -462,3 +462,54 @@ html[data-style="neon"][data-theme="light"] .main.has-bg:not(.bg-dark), html[dat
 .pc-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #fff; background: #15803d; }
 .pc-row.warn .pc-dot { background: #b45309; }
 .pc-row.bad .pc-dot { background: #dc2626; }
+
+/* ── 活動 */
+.list-tabs { margin: 0 14px 10px; flex: none; }
+.list-tabs button { position: relative; }
+.list-tabs .tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; margin-left: 6px; vertical-align: 2px; }
+.ev-date { flex: none; width: 48px; height: 48px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
+.ev-date small { font-size: 11px; font-weight: 600; }
+.ev-date b { font-size: 19px; }
+.event-item.ended .ev-date { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); }
+.ev-ask { flex: none; font-size: .74em; font-weight: 700; color: var(--accent); white-space: nowrap; }
+.event-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 9px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 8%, var(--sheet, var(--card))); cursor: pointer; position: relative; z-index: 1; }
+.event-bar > .icon { color: var(--accent); width: 18px; height: 18px; flex: none; }
+.event-bar .t { flex: 1 1 170px; min-width: 0; font-size: .86em; line-height: 1.4; }
+.event-bar .t b, .event-bar .t small { display: block; overflow-wrap: anywhere; }
+.event-bar .t small { color: var(--muted); }
+.ev-quick { display: flex; gap: 6px; }
+.ev-quick button { min-height: 34px; padding: 0 12px; border-radius: 17px; font-size: .84em; font-weight: 600; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); white-space: nowrap; }
+.ev-quick button:first-child { background: var(--accent); color: var(--on-accent, #fff); }
+.ev-info { padding: 4px 0 8px; }
+.ev-row { display: flex; gap: 10px; margin-bottom: 10px; line-height: 1.5; }
+.ev-row > .icon { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--accent); }
+.ev-row > div { min-width: 0; overflow-wrap: anywhere; }
+.ev-row small { display: block; color: var(--muted); }
+.ev-row a { color: var(--accent); }
+.ev-detail { white-space: pre-wrap; }
+.ev-rsvp { margin: 4px 0 10px; }
+.ev-rsvp button { min-height: 38px; }
+.ev-note { margin: 8px 0; color: var(--muted); font-size: .84em; line-height: 1.55; }
+.ev-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.ev-btns .btn, .ev-export .btn { display: inline-flex; align-items: center; gap: 6px; }
+.ev-btns .icon, .ev-export .icon { width: 16px; height: 16px; }
+.ev-tag { flex: none; font-size: .78em; font-weight: 600; color: var(--muted); }
+.ev-tag.yes { color: #1a7f4b; }
+html[data-theme="dark"] .ev-tag.yes { color: #5fd39a; }
+.ev-times .field { min-width: 0; }
+.ev-times .input { min-width: 0; width: 100%; -webkit-appearance: none; appearance: none; }
+html[data-theme="dark"] :is(.ev-date, .ev-row a, .ev-ask, .ev-quick button:not(:first-child)) { color: color-mix(in srgb, var(--accent) 45%, #fff); }
+html[data-theme="dark"] .event-item.ended .ev-date { color: var(--muted); }
+.event-modal textarea.input { resize: vertical; min-height: 74px; line-height: 1.5; padding-top: 10px; padding-bottom: 10px; height: auto; }
+.ev-pick-title { font-size: .8em; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+.ev-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.event-card { display: flex; flex-direction: column; gap: 3px; width: min(260px, 62vw); text-decoration: none; color: inherit; line-height: 1.45; overflow-wrap: anywhere; }
+.event-card > b { font-size: 1.08em; }
+.event-card > div { font-size: .88em; }
+.event-card small { opacity: .75; }
+.event-card .ec-top, .event-card .ec-dl { display: flex; align-items: center; gap: 6px; }
+.event-card .icon { width: 16px; height: 16px; }
+.event-card .ec-dl { margin-top: 6px; font-weight: 700; }
+/* 資訊頁的按鈕有 7 個以上（群組）時排成兩排，不擠在一起 */
+.info-actions:has(> :nth-child(7)) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 6px; justify-items: center; }
+.info-actions:has(> :nth-child(7)) button { width: 100%; }

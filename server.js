@@ -13,6 +13,7 @@ const webpush = require('web-push');
 const apns = require('./apns');
 const fcm = require('./fcm');
 const linkPreview = require('./linkpreview');
+const createEvents = require('./events');
 
 // ───────────────────────── 設定 ─────────────────────────
 const PORT = Number(process.env.PORT) || 3000;
@@ -483,6 +484,7 @@ function chatSummary(chatId, userId) {
     peerGone: c.type === 'direct' && members.length < 2,
     lastMessage: last ? formatMsg(last) : null,
     pinnedMessage: c.pinned_message_id ? getMsg(c.pinned_message_id) : null,
+    event: c.type === 'group' ? events.summary(c.id) : undefined,
   };
 }
 
@@ -676,10 +678,12 @@ function makeFriends(a, b) {
   for (const id of [a, b]) sendToUser(id, { type: 'friends' });
 }
 // 送一則通知到這個人的所有裝置（網頁、iPhone、Android）
-function pushToUser(uid, payload) {
-  for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(uid)) sendPush(sub, payload).catch(() => {});
-  if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(uid)) sendApns(dev, payload).catch(() => {});
-  if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(uid)) sendFcm(dev, payload).catch(() => {});
+// hidden：設定「隱藏內容」的裝置改送這一份
+function pushToUser(uid, payload, hidden = payload) {
+  const of = (dev) => dev.preview ? payload : hidden;
+  for (const sub of q('SELECT * FROM push_subs WHERE user_id = ?').all(uid)) sendPush(sub, of(sub)).catch(() => {});
+  if (apns.enabled) for (const dev of q('SELECT * FROM apns_tokens WHERE user_id = ?').all(uid)) sendApns(dev, of(dev)).catch(() => {});
+  if (fcm.enabled) for (const dev of q('SELECT * FROM fcm_tokens WHERE user_id = ?').all(uid)) sendFcm(dev, of(dev)).catch(() => {});
 }
 // 好友通知：request 有人想加你、accepted 對方同意了你的邀請、qr 有人掃描你的 QR code。點通知會打開「人脈」頁
 const FRIEND_PUSH = {
@@ -886,6 +890,7 @@ route('PATCH', '/api/chats/:id', ({ user, params, body }) => {
   if (body.name !== undefined && chat.type === 'group') {
     const name = String(body.name).trim().slice(0, 40);
     if (!name) fail(400, '名稱不可空白');
+    if (events.isEvent(chatId)) fail(400, '請用「編輯活動」修改活動名稱');
     q('UPDATE chats SET name = ? WHERE id = ?').run(name, chatId);
     postMessage(chatId, null, 'system', `${user.display_name} 將群組名稱改為「${name}」`);
     shared = true;
@@ -912,17 +917,19 @@ route('POST', '/api/chats/:id/members', ({ user, params, body }) => {
   const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
   if (chat.type !== 'group') fail(400, '只有群組可以邀請成員');
   const ids = [...new Set((body.userIds || []).map(Number))];
-  if (ids.some((id) => !isMember(id, chatId) && getUser(id) && !areFriends(user.id, id))) fail(403, '只能把好友加進群組');
-  const added = [];
+  const isEvent = events.isEvent(chatId);
+  if (ids.some((id) => !isMember(id, chatId) && getUser(id) && !(isEvent ? events.canInvite(user.id, id) : areFriends(user.id, id)))) fail(403, isEvent ? '只能邀請好友或同群組的人' : '只能把好友加進群組');
+  const added = [], addedIds = [];
   for (const id of [...new Set((body.userIds || []).map(Number))]) {
     const u = getUser(id);
     if (!u || isMember(id, chatId)) continue;
     q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(chatId, id, now());
-    added.push(u.display_name);
+    added.push(u.display_name); addedIds.push(id);
   }
   if (added.length) {
-    postMessage(chatId, null, 'system', `${user.display_name} 邀請了 ${added.join('、')} 加入群組`);
+    postMessage(chatId, null, 'system', `${user.display_name} 邀請了 ${added.join('、')} 加入${isEvent ? '活動' : '群組'}`);
     pushChatToMembers(chatId);
+    if (isEvent) events.notifyInvited(chatId, user, addedIds);
   }
   return { chat: chatSummary(chatId, user.id) };
 });
@@ -931,12 +938,15 @@ route('DELETE', '/api/chats/:id/members/me', ({ user, params }) => {
   const chatId = requireMember(user.id, params.id);
   const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
   if (chat.type !== 'group') fail(400, '只能退出群組');
+  const isEvent = events.isEvent(chatId);
+  events.beforeLeave(chatId);
   q('DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?').run(chatId, user.id);
   sendToUser(user.id, { type: 'chat_removed', chatId });
   if (memberIds(chatId).length === 0) {
     q('DELETE FROM chats WHERE id = ?').run(chatId);
   } else {
-    postMessage(chatId, null, 'system', `${user.display_name} 已退出群組`);
+    postMessage(chatId, null, 'system', `${user.display_name} 已退出${isEvent ? '活動' : '群組'}`);
+    events.afterLeave(chatId, user.id);
     pushChatToMembers(chatId);
   }
   return { ok: true };
@@ -1354,7 +1364,8 @@ route('DELETE', '/api/me', ({ user, body }) => {
   unlinkUploads(files);
   for (const c of chats) {
     if (c.type === 'note' || !q('SELECT 1 FROM chats WHERE id = ?').get(c.id)) continue;
-    if (c.type === 'group') postMessage(c.id, null, 'system', `${user.display_name} 已刪除帳號並離開群組`);
+    if (c.type === 'group') postMessage(c.id, null, 'system', `${user.display_name} 已刪除帳號並離開${events.isEvent(c.id) ? '活動' : '群組'}`);
+    events.ensureHost(c.id);
     for (const m of memberIds(c.id)) sendToUser(m, { type: 'chat_reload', chatId: c.id });
     pushChatToMembers(c.id);
   }
@@ -1927,6 +1938,11 @@ route('POST', '/api/upload/:id/finish', ({ user, params }) => {
   return { url: '/uploads/' + u.stored, name: u.name, size: u.size, mime: u.mime || 'video/mp4' };
 });
 route('DELETE', '/api/upload/:id', ({ user, params }) => { bigUploadOf(user, params.id); dropBigUpload(params.id); });
+
+// ───────────────────────── 活動（events.js） ─────────────────────────
+const events = createEvents({ db, q, now, fail, route, getUser, isMember, requireMember, memberIds, areFriends, blockedEither, chatSummary,
+  sendToUser, broadcastChat, pushChatToMembers, postMessage, getMsg, pushToUser, isEn, unreadTotal, unlinkUploads,
+  filterText, clip, UPLOAD_DIR, SERVER_NAME });
 
 // ───────────────────────── 靜態檔案 ─────────────────────────
 const MIME = {
