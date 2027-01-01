@@ -541,3 +541,31 @@ html[data-theme="dark"] .ev-task .late { color: #ff8a8f; }
 .event-modal input[type=date] { width: 100%; }
 .circle-move { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px 8px; font-size: .84em; color: var(--muted); }
 .ev-btns a.btn { color: inherit; text-decoration: none; }
+/* ── 活動與專案：分帳、每年重複 */
+.ev-check { display: flex; align-items: flex-start; gap: 10px; margin: 2px 0 14px; cursor: pointer; line-height: 1.45; }
+.ev-check input, .ev-split input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
+.ev-check small { display: block; color: var(--muted); }
+.ev-bill { cursor: pointer; }
+.ev-bill-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; line-height: 1.45; }
+.ev-bill-row > span { min-width: 0; font-size: .92em; }
+.late { color: #c8323c; }
+html[data-theme="dark"] .late { color: #ff8a8f; }
+.ev-bill-top { display: flex; gap: 10px; }
+.ev-bill-top > div { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.ev-bill-top small, .ev-exp small { display: block; color: var(--muted); }
+.ev-bill-top b { font-size: 1.25em; overflow-wrap: anywhere; }
+.ev-bill-body h4 { margin: 18px 0 4px; font-size: .9em; }
+.ev-pay, .ev-exp { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 7px 0; border-bottom: 1px solid var(--border); line-height: 1.45; }
+.ev-pay > div, .ev-exp > div { min-width: 0; overflow-wrap: anywhere; }
+.ev-pay b { display: block; }
+.ev-exp > b { flex: none; }
+.ev-exp.can { cursor: pointer; }
+.ev-amount { display: flex; gap: 8px; align-items: center; }
+.ev-amount .input:last-child { flex: 1; min-width: 0; }
+.ev-amount .ev-cur { flex: none; width: auto; }
+.ev-cur-fix { flex: none; font-weight: 600; }
+.ev-split label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.ev-split .n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ev-split .input { flex: none; width: 120px; text-align: right; }
+.ev-scan { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-bottom: 12px; }
+.ev-scan .icon { width: 18px; height: 18px; }

@@ -18,6 +18,10 @@ function evDate(ms) {
   if (LANG === 'en') return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) });
   return `${year ? d.getFullYear() + '/' : ''}${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
 }
+// 幣別：符號、小數位數（和伺服器的 CURRENCIES 一致）；金額是最小單位的整數
+const EV_CUR = { TWD: ['NT$', 0], USD: ['US$', 2], JPY: ['¥', 0], KRW: ['₩', 0], CNY: ['CN¥', 2], HKD: ['HK$', 2], EUR: ['€', 2], THB: ['฿', 2], SGD: ['S$', 2], GBP: ['£', 2] };
+const evMoney = (n, cur) => { const [sym, d] = EV_CUR[cur] || EV_CUR.TWD; return `${n < 0 ? '-' : ''}${sym}${(Math.abs(n) / 10 ** d).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`; };
+const evJoinable = (e) => !evEnded(e);
 const evRange = (e) => evProject(e) ? t(e.endsAt ? `截止 ${evDate(e.endsAt)}` : '沒有截止日') : !e.startsAt ? t('日期未定') : sameDay(e.startsAt, e.endsAt) ? `${evDate(e.startsAt)} ${hm(e.startsAt)} – ${hm(e.endsAt)}` : `${evDate(e.startsAt)} ${hm(e.startsAt)} – ${evDate(e.endsAt)} ${hm(e.endsAt)}`;
 function evState(e) {
   if (e.canceled) return t(`已取消・${evDaysLeft(e)} 天後封存`);
@@ -58,7 +62,32 @@ function eventListItems(list) {
     ['專案', list.filter((c) => evProject(c.event) && !evEnded(c.event)).sort((a, b) => (a.event.endsAt || Infinity) - (b.event.endsAt || Infinity) || b.createdAt - a.createdAt)],
     ['已結束', list.filter((c) => evEnded(c.event)).sort((a, b) => a.event.archiveAt - b.event.archiveAt)],
   ];
-  return groups.flatMap(([label, cs]) => cs.length ? [h('div', { class: 'section-title' }, label), ...cs.map(eventItem)] : []);
+  const series = evSeries();
+  return [...groups.flatMap(([label, cs]) => cs.length ? [h('div', { class: 'section-title' }, label), ...cs.map(eventItem)] : []),
+    ...(series.length ? [h('div', { class: 'section-title' }, '每年重複'), ...series.map(seriesItem)] : [])];
+}
+// ── 每年重複：這次結束後，下一次先排在這裡，開始前 30 天自動建立
+function evSeries() {
+  if (!S.evSeries && !S.evSeriesBusy) loadSeries();
+  return S.evSeries || [];
+}
+async function loadSeries() {
+  S.evSeriesBusy = true;
+  try { setSeries((await api('GET', '/api/event-series')).series); } catch { S.evSeries ||= []; } finally { S.evSeriesBusy = false; }
+}
+function setSeries(list) { S.evSeries = list; if (S.listTab === 'events') renderChatList(); }
+function seriesItem(r) {
+  const d = new Date(r.startsAt);
+  return h('div', { class: 'chat-item event-item ended', onclick: () => seriesModal(r) },
+    h('div', { class: 'ev-date' }, h('small', {}, raw(LANG === 'en' ? d.toLocaleDateString('en-US', { month: 'short' }) : `${d.getMonth() + 1}月`)), h('b', {}, String(d.getDate()))),
+    h('div', { class: 'mid' }, h('div', { class: 'row' }, h('div', { class: 'name' }, raw(r.name))), h('div', { class: 'row' }, h('div', { class: 'preview' }, `下次 ${evDate(r.startsAt)}`))));
+}
+function seriesModal(r) {
+  const close = modal('每年重複', h('div', { class: 'ev-export' }, h('p', {}, h('b', {}, raw(r.name))), h('p', {}, `下次：${evRange({ kind: 'event', startsAt: r.startsAt, endsAt: r.endsAt })}`),
+    h('p', { class: 'ev-note' }, `${evDate(r.createAt)} 會自動建立，並邀請上次的 ${r.people} 位成員（包含你）。建立之後可以再改時間和地點。`),
+    h('div', { class: 'ev-btns' },
+      h('button', { class: 'btn', onclick: async () => { if (!(await confirmBox('現在就建立下一次的活動，並通知大家？'))) return; try { const x = await api('POST', `/api/event-series/${r.id}/create`); close(); setSeries(x.series); evOpen(x.chat); } catch (e) { toast(e.message); } } }, '現在就建立'),
+      h('button', { class: 'btn danger', onclick: async () => { if (!(await confirmBox('停止重複後，明年不會自動建立。確定嗎？'))) return; try { const x = await api('DELETE', `/api/event-series/${r.id}`); close(); setSeries(x.series); toast('已停止每年重複'); } catch (e) { toast(e.message); } } }, '停止重複'))));
 }
 function eventItem(c) {
   const e = c.event, at = evProject(e) ? e.endsAt : e.startsAt, d = new Date(at), state = evState(e);
@@ -99,15 +128,16 @@ function eventInfo(c) {
   const row = (ic, ...kids) => h('div', { class: 'ev-row' }, icon(ic), h('div', {}, kids));
   const btn = (label, ic, fn) => h('button', { class: 'btn', onclick: fn }, icon(ic), h('span', {}, label));
   return h('div', { class: 'ev-info', 'data-chat': c.id, 'data-sig': evSig(c) },
-    row(project ? 'tasks' : 'calendar', h('b', {}, raw(evRange(e))), e.canceled ? h('small', {}, '活動已取消') : e.done ? h('small', {}, '專案已結案') : null),
+    row(project ? 'tasks' : 'calendar', h('b', {}, raw(evRange(e))), e.canceled ? h('small', {}, '活動已取消') : e.done ? h('small', {}, '專案已結案') : e.repeat ? h('small', {}, '每年重複') : null),
     e.place ? row('mapPin', h('a', { href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(e.place), target: '_blank', rel: 'noopener noreferrer' }, raw(e.place))) : null,
     row('users', h('span', {}, '主揪：'), raw(names), project || !e.startsAt ? null : h('small', {}, `${evCount(e, 'yes')} 人參加・${evCount(e, 'maybe')} 人不確定・${evCount(e, 'no')} 人不參加`)),
     e.detail ? row('info', h('div', { class: 'ev-detail' }, raw(e.detail))) : null,
     evEnded(e) || project || !e.startsAt ? null : h('div', { class: 'seg ev-rsvp' }, rsvpButtons(c)),
-    evPollSection(c), evTaskSection(c),
+    evPollSection(c), evTaskSection(c), evBillSection(c),
     h('p', { class: 'ev-note' }, !e.archiveAt ? (host ? '專案進行中，內容會一直保留。按「結案」30 天後才會封存到你的筆記。' : '專案進行中，內容會一直保留。主揪結案 30 天後才會封存。') : host ? `${evDate(e.archiveAt)} 自動封存：對話和檔案會存到你的「我的筆記」，並從大家的列表移除。` : `${evDate(e.archiveAt)} 自動封存：對話和檔案會存到主揪的筆記，並從列表移除。想保留的話，請先下載。`),
     h('div', { class: 'ev-btns' },
       !evEnded(e) && (project ? e.endsAt : e.startsAt) ? btn('加到行事曆', 'calendar', () => calendarModal(c)) : null,
+      manage && evJoinable(e) ? btn('QR code 邀請', 'qr', () => eventQrModal(c)) : null,
       btn('下載內容', 'download', () => exportEvent(c)),
       manage && evActive(e) ? btn('編輯', 'edit', () => eventModal({ chat: c })) : null,
       manage && !project && e.startsAt && !e.poll && !evEnded(e) ? btn('投票改日期', 'hash', () => pollModal(c)) : null,
@@ -115,8 +145,8 @@ function eventInfo(c) {
       host && project && !e.done ? btn('結案', 'check', async () => { if (await confirmBox('確定要結案嗎？會通知所有人，內容在 30 天後封存到你的筆記。')) eventAction(c, 'finish'); }) : null,
       host && e.done ? btn('重新打開專案', 'refresh', () => eventAction(c, 'reopen')) : null,
       manage && evEnded(e) && e.canExtend ? btn('延長 30 天', 'refresh', () => eventAction(c, 'extend', null, '已延長 30 天')) : null,
-      host ? btn('改成一般群組', 'group', async () => { if (await confirmBox('改成一般群組後，內容會一直保留，不會自動封存。確定嗎？')) eventAction(c, 'keep', null, '已改成一般群組'); }) : null,
-      host && !project && !evEnded(e) ? btn('取消活動', 'ban', async () => { if (await confirmBox('確定要取消活動嗎？會通知所有人，內容在 7 天後封存到你的筆記。')) eventAction(c, 'cancel'); }) : null,
+      host ? btn('改成一般群組', 'group', async () => { if (await confirmBox(e.tasks.length || e.bill.count || e.poll || e.repeat ? '改成一般群組後，對話和檔案會一直保留，但投票、分工、分帳和每年重複會移除。需要的話請先下載內容。確定嗎？' : '改成一般群組後，內容會一直保留，不會自動封存。確定嗎？')) eventAction(c, 'keep', null, '已改成一般群組'); }) : null,
+      host && !project && !evEnded(e) ? btn('取消活動', 'ban', async () => { if (await confirmBox(e.repeat ? '確定要取消活動嗎？會通知所有人，也會停止每年重複。內容在 7 天後封存到你的筆記。' : '確定要取消活動嗎？會通知所有人，內容在 7 天後封存到你的筆記。')) eventAction(c, 'cancel'); }) : null,
       host && c.members.length === 1 ? btn('現在封存', 'lock', async () => { if (await confirmBox('現在就把內容存到你的筆記，並從列表移除？')) eventAction(c, 'archive', null, '封存中，完成後會出現在你的筆記'); }) : null));
 }
 /** 成員列表裡顯示的回覆 */
@@ -228,6 +258,8 @@ function eventModal({ chat, group } = {}) {
   const due = h('input', { class: 'input', type: 'date', value: evDay(e?.kind === 'project' ? e.endsAt : 0) });
   const times = evTimes(e?.startsAt || first.startsAt, e?.startsAt ? e.endsAt : first.endsAt);
   const options = evOptions([first, { startsAt: first.startsAt + EV_DAY, endsAt: first.endsAt + EV_DAY }]);
+  const repeat = h('input', { type: 'checkbox', checked: !!e?.repeat });
+  const repeatRow = h('label', { class: 'ev-check' }, repeat, h('div', {}, h('span', {}, '每年重複'), h('small', {}, '例如生日、忘年會。下次開始前 30 天自動建立，並邀請同一群人。')));
   const undecided = !!e && e.kind === 'event' && !e.startsAt;
   const picker = chat ? null : eventPicker(group);
   const when = h('div'), placeField = evField('地點', place), note = h('p', { class: 'ev-note' });
@@ -237,7 +269,7 @@ function eventModal({ chat, group } = {}) {
     name.placeholder = t(project ? '例如：官網改版' : '例如：跨年烤肉');
     detail.placeholder = t(project ? '目標、分工方式…（可以不填）' : '要帶的東西、集合方式…（可以不填）');
     placeField.classList.toggle('hidden', project);
-    when.replaceChildren(...(project ? [evField('截止日（可以不填）', due)] : undecided ? [] : chat ? [times.el] : [modeSeg, mode === 'poll' ? options.el : times.el]));
+    when.replaceChildren(...(project ? [evField('截止日（可以不填）', due)] : undecided ? [] : chat ? [times.el, repeatRow] : [modeSeg, ...(mode === 'poll' ? [options.el] : [times.el, repeatRow])]));
     note.textContent = t(project ? (chat ? '改截止日會通知所有人。' : '專案不會自動結束。按「結案」30 天後才封存：對話和檔案存到主揪的「我的筆記」，並從大家的列表移除。')
       : undecided ? '日期請在活動資訊的投票裡決定。' : chat ? '改時間會通知所有人，封存時間也會跟著改。' : '活動結束 30 天後自動封存：對話和檔案會存到主揪的「我的筆記」，活動會從大家的列表移除。');
   };
@@ -250,11 +282,13 @@ function eventModal({ chat, group } = {}) {
     if (project) { if (!chat || due.value !== evDay(e.endsAt)) body.endsAt = evDayEnd(due.value); }
     else if (!chat && mode === 'poll') body.options = options.value;
     else if (!undecided && (!chat || times.changed)) Object.assign(body, times.value);
+    if (!project && !undecided && (chat ? repeat.checked !== !!e.repeat : mode === 'fixed' && repeat.checked)) body.repeat = repeat.checked;
     if (chat) { const r = await api('PATCH', `/api/events/${chat.id}`, body); upsertChat(r.chat); refreshChat(chat.id); return; }
     const r = await api('POST', '/api/events', { ...body, kind, memberIds: [...picker.chosen] });
     evOpen(r.chat);
   };
-  modal(chat ? (kind === 'project' ? '編輯專案' : '編輯活動') : '建立活動或專案', [
+  const close = modal(chat ? (kind === 'project' ? '編輯專案' : '編輯活動') : '建立活動或專案', [
+    chat || group ? null : h('button', { class: 'btn ev-scan', onclick: () => { close(); scanQrModal(); } }, icon('scan'), h('span', {}, '別人已經建立了？掃 QR code 加入')),
     chat ? null : evSeg([['event', '活動'], ['project', '專案']], kind, (v) => { kind = v; draw(); }),
     evField('名稱', name), when, placeField, evField('說明', detail),
     picker ? [h('div', { class: 'ev-pick-title' }, '邀請誰'), picker.el] : null, note,
@@ -392,11 +426,122 @@ function hostsModal(c) {
       h('button', { class: 'btn small', onclick: async () => {
         if (!(await confirmBox(`把主揪轉交給 ${u.displayName}？封存後的內容會存到對方的筆記，你會變成共同主揪。`))) return;
         close(); eventAction(c, 'transfer', { userId: m.id });
-      } }, '轉交')); })),
+      } }, '轉交'), iconBtn('x', async () => {
+        if (!(await confirmBox(`把 ${u.displayName} 移出？對方會看不到這裡的內容，QR code 也會換新。`))) return;
+        close(); eventAction(c, 'remove', { userId: m.id }, '已移除');
+      }, '移除成員')); })),
   ], [{ label: '取消' }, { label: '儲存', primary: true, onClick: async () => {
     const r = await api('POST', `/api/events/${c.id}/hosts`, { userIds: [...chosen] });
     upsertChat(r.chat); refreshChat(c.id);
   } }]);
+}
+
+// ── QR code 邀請
+async function eventQrModal(c) {
+  const box = h('div', { class: 'qr-box' }, h('div', { class: 'spinner' }));
+  const load = async (reset) => { const { token } = await api('POST', `/api/events/${c.id}/qr`, { reset }); await drawQr(box, `join=${token}`); };
+  modal('QR code 邀請', h('div', { class: 'qr-me' }, h('b', {}, raw(c.name)), box,
+    h('p', { class: 'qr-note' }, '掃描的人不用是好友，按「加入」就能進來，也看得到之前的對話。請只給要邀請的人掃描。')), [
+    { label: '停用', onClick: async () => { if (!(await confirmBox('停用後，這張 QR code（包含截圖）就不能再加入。已經加入的人不受影響。'))) return false; await api('DELETE', `/api/events/${c.id}/qr`); toast('QR code 已停用'); } },
+    { label: '換一張新的', onClick: async () => { if (!(await confirmBox('換新之後，舊的 QR code（包含截圖）會失效。'))) return false; await load(true); toast('已換新，舊的 QR code 已失效'); return false; } },
+  ], null, 'qr-modal');
+  try { await load(false); } catch (e) { box.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+}
+/** 掃到活動 QR code：先看是什麼活動，按「加入」才進去 */
+async function joinEventByQr(token) {
+  try {
+    const r = await api('POST', '/api/events/join/preview', { token });
+    closeAllModals();
+    if (r.chatId) { S.listTab = 'events'; openChat(r.chatId); return true; }
+    const e = r.event, project = evProject(e);
+    modal(project ? '加入專案' : '加入活動', h('div', { class: 'ev-export' }, h('h3', {}, raw(e.name)), h('p', {}, raw(evRange(e))), e.place ? h('p', {}, raw(e.place)) : null,
+      h('p', {}, '主揪：', raw(e.host || '')), h('p', { class: 'ev-note' }, `目前 ${e.people} 位成員。加入後，大家會看到你的名字和頭像。`)),
+      [{ label: '取消' }, { label: '加入', primary: true, onClick: async () => { evOpen((await api('POST', '/api/events/join', { token })).chat); } }]);
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+
+// ── 分帳：只記帳，不經手錢
+const billMine = (b) => !b.count ? t('記下誰先付了錢，自動算出誰該還誰') : b.mine > 0 ? t(`你可以收回 ${evMoney(b.mine, b.currency)}`) : b.mine < 0 ? t(`你還要付 ${evMoney(-b.mine, b.currency)}`) : t('你的部分已經結清');
+function evBillSection(c) {
+  const b = c.event.bill;
+  return h('div', { class: 'ev-box ev-bill', onclick: () => billModal(c.id) },
+    h('div', { class: 'ev-box-head' }, h('b', {}, '分帳'), b.count ? h('small', {}, `總共 ${evMoney(b.total, b.currency)}`) : null),
+    h('div', { class: 'ev-bill-row' }, h('span', { class: b.mine < 0 ? 'late' : '' }, raw(billMine(b))), h('button', { class: 'btn small' }, b.count ? '查看' : '開始記帳')));
+}
+async function billModal(id) {
+  const body = h('div', { class: 'ev-bill-body' }, h('div', { class: 'spinner' }));
+  let bill, rev = S.chats.get(id)?.event?.bill.rev;
+  const name = (uid) => S.users.get(+uid) ? userOf(+uid).displayName : bill.names[uid] || t('已刪除的帳號');
+  const m = (n) => evMoney(n, bill.currency);
+  const use = (r) => { if (r.chat) { upsertChat(r.chat); rev = r.chat.event.bill.rev; refreshChat(id); } bill = r.bill; draw(); };
+  const call = async (method, path, data) => { try { use(await api(method, `/api/events/${id}/${path}`, data)); return true; } catch (e) { toast(e.message); reload(); return false; } };
+  const reload = async () => { try { use(await api('GET', `/api/events/${id}/bill`)); } catch (e) { if (!bill) body.replaceChildren(h('div', { class: 'empty' }, e.message)); } };
+  const draw = () => {
+    const c = S.chats.get(id);
+    if (!c?.event) return close();
+    const manage = evCanManage(c), me = S.me.id, mine = bill.balances[me] || 0, total = bill.items.reduce((a, x) => a + (x.kind === 'cost' ? x.amount : 0), 0);
+    body.replaceChildren(...(!bill.items.length ? [h('div', { class: 'empty' }, '還沒有花費。先付錢的人記一筆，選擇要分攤的人，就會算出誰該還誰。')] : [
+      h('div', { class: 'ev-bill-top' }, h('div', {}, h('small', {}, '總花費'), h('b', {}, raw(m(total)))), h('div', {}, h('small', {}, mine < 0 ? '你還要付' : mine > 0 ? '你可以收回' : '你的部分'), h('b', { class: mine < 0 ? 'late' : '' }, mine ? raw(m(Math.abs(mine))) : '已結清'))),
+      h('h4', {}, bill.transfers.length ? '建議這樣還' : '大家都結清了'),
+      ...bill.transfers.map((x) => h('div', { class: 'ev-pay' }, h('div', {}, raw(`${name(x.from)} → ${name(x.to)}`), h('b', {}, raw(m(x.amount)))),
+        manage || [x.from, x.to].includes(me) ? h('button', { class: 'btn small', onclick: async () => { if (await confirmBox(`確定 ${name(x.from)} 已經付給 ${name(x.to)} ${m(x.amount)}？這裡只做記錄，不會真的轉帳。`)) call('POST', 'settle', x); } }, '已付清') : null)),
+      h('h4', {}, '明細'),
+      ...[...bill.items].reverse().map((x) => {
+        const payee = Object.keys(x.shares)[0], edit = manage || [x.createdBy, x.payerId].includes(me) || (x.kind === 'pay' && +payee === me);
+        const remove = async () => { if (await confirmBox('刪除這一筆？金額會重新計算。')) call('DELETE', `bill/${x.id}`); };
+        return h('div', { class: 'ev-exp' + (edit ? ' can' : ''), onclick: () => edit && (x.kind === 'cost' ? expenseModal(c, bill, name, call, x) : remove()) },
+          h('div', {}, h('span', {}, x.kind === 'pay' ? raw(`${t('還款：')}${name(x.payerId)} → ${name(payee)}`) : raw(x.text)),
+            h('small', {}, x.kind === 'pay' ? raw(evDate(x.createdAt)) : [`${name(x.payerId)} 付款`, raw('・' + evDate(x.createdAt) + '・'), x.shares[me] ? `你分攤 ${m(x.shares[me])}` : '你不用分攤'])),
+          h('b', {}, raw(m(x.amount))));
+      })]));
+  };
+  const close = modal('分帳', body, [{ label: '記一筆', primary: true, onClick: () => { if (bill) expenseModal(S.chats.get(id), bill, name, call); return false; } }], () => { S.billOpen = null; }, 'event-modal');
+  // 別人改了帳：視窗開著就重新讀取
+  S.billOpen = { id, check: (c) => { if (c.event?.bill.rev !== rev) { rev = c.event?.bill.rev; reload(); } } };
+  await reload();
+}
+function expenseModal(c, bill, name, call, x) {
+  const fresh = !bill.items.length, cur = { v: bill.currency }, digits = () => EV_CUR[cur.v][1];
+  const ids = [...new Set([...c.members.map((m) => m.id), ...Object.keys(bill.balances).map(Number)])];
+  const show = (n) => n ? String((n / 10 ** digits()).toFixed(digits())) : '';
+  const parse = (v) => { const s = String(v).replace(/[,\s]/g, ''); return /^\d*\.?\d*$/.test(s) && s && s !== '.' ? Math.round(Number(s) * 10 ** digits()) : 0; };
+  const text = h('input', { class: 'input', maxlength: 60, placeholder: '例如：晚餐、車票', value: x?.text || '' });
+  const amount = h('input', { class: 'input', inputmode: 'decimal', placeholder: '0', value: show(x?.amount), oninput: () => sum() });
+  const sel = fresh ? h('select', { class: 'input ev-cur', onchange: (e) => { cur.v = e.target.value; sum(); } }, Object.entries(EV_CUR).map(([k, v]) => h('option', { value: k, selected: k === cur.v }, raw(`${k} ${v[0]}`)))) : h('span', { class: 'ev-cur-fix' }, raw(EV_CUR[cur.v][0]));
+  const payer = h('select', { class: 'input' }, ids.map((i) => h('option', { value: i, selected: i === (x?.payerId || S.me.id) }, raw(name(i)))));
+  let mode = x?.custom ? 'custom' : 'even';
+  const no = new Set(Object.entries(c.event.rsvp).filter(([, a]) => a === 'no').map(([i]) => +i)), member = new Set(c.members.map((m) => m.id));
+  const rows = ids.map((i) => ({ id: i, box: h('input', { type: 'checkbox', checked: x ? !!x.shares[i] : member.has(i) && !no.has(i), onchange: () => sum() }),
+    part: h('small', {}), own: h('input', { class: 'input', inputmode: 'decimal', placeholder: '0', value: x?.custom ? show(x.shares[i]) : '', oninput: () => sum(), 'aria-label': name(i) }) }));
+  const list = h('div', { class: 'ev-split' }), note = h('p', { class: 'ev-note' });
+  const sum = () => {
+    const total = parse(amount.value);
+    if (mode === 'even') {
+      const on = rows.filter((r) => r.box.checked).map((r) => r.id).sort((a, b) => a - b), base = on.length ? Math.floor(total / on.length) : 0, rest = total - base * on.length;
+      rows.forEach((r) => { const k = on.indexOf(r.id); r.part.textContent = k < 0 || !total ? '' : evMoney(base + (k < rest ? 1 : 0), cur.v); });
+      note.textContent = t(on.length ? `${on.length} 人平均分攤` : '請選擇要分攤的人');
+    } else {
+      const left = total - rows.reduce((a, r) => a + parse(r.own.value), 0);
+      note.textContent = t(!left ? '金額剛好' : left > 0 ? `還差 ${evMoney(left, cur.v)}` : `多了 ${evMoney(-left, cur.v)}`);
+    }
+  };
+  const draw = () => { list.replaceChildren(...rows.map((r) => mode === 'even' ? h('label', {}, r.box, h('span', { class: 'n' }, raw(name(r.id))), r.part) : h('label', {}, h('span', { class: 'n' }, raw(name(r.id))), r.own))); sum(); };
+  draw();
+  const close = modal(x ? '修改花費' : '記一筆', [evField('項目', text), evField('金額', h('div', { class: 'ev-amount' }, sel, amount)), evField('誰付的', payer),
+    h('div', { class: 'ev-pick-title' }, '怎麼分'), evSeg([['even', '平均分攤'], ['custom', '自訂金額']], mode, (v) => { mode = v; draw(); }), list, note], [
+    x ? { label: '刪除', danger: true, onClick: async () => { if (!(await confirmBox('刪除這一筆？金額會重新計算。'))) return false; return call('DELETE', `bill/${x.id}`); } } : { label: '取消' },
+    { label: '儲存', primary: true, onClick: async () => {
+      const total = parse(amount.value);
+      if (!text.value.trim()) throw new Error('請輸入項目名稱');
+      if (!total) throw new Error('請輸入正確的金額');
+      const data = { text: text.value, amount: total, payerId: +payer.value, currency: cur.v };
+      if (mode === 'even') data.splitIds = rows.filter((r) => r.box.checked).map((r) => r.id);
+      else data.shares = Object.fromEntries(rows.map((r) => [r.id, parse(r.own.value)]).filter(([, n]) => n));
+      return call(x ? 'PATCH' : 'POST', x ? `bill/${x.id}` : 'bill', data);
+    } },
+  ], null, 'event-modal');
+  return close;
 }
 
 // ── 加到手機行事曆

@@ -2,7 +2,8 @@
 /**
  * 活動與專案：會自動收尾的群組聊天
  * - 活動（kind = event）有日期，可以先投票再決定（starts_at = 0 代表日期未定）；專案（kind = project）只有選填的截止日，主揪按「結案」才開始倒數封存。
- * - 兩種都有分工清單（event_tasks）和共同主揪（event_hosts）。
+ * - 兩種都有分工清單（event_tasks）、共同主揪（event_hosts）、分帳（event_expenses，只記帳、不經手錢）和 QR code 加入（events.join_token）。
+ * - 每年重複（events.repeat：1 開啟、2 已經交給 event_series）：活動結束時把名單和下次日期存進 event_series，下次開始前 30 天自動建立新活動。
  * - 聊天、檔案、相簿、通知都沿用群組聊天室（chats.type = 'group'），這裡只多存活動資料（events、event_rsvp）。
  * - 結束 30 天後（取消的活動是 7 天後）把對話和檔案打包成 ZIP，存進主揪的「我的筆記」，確認存好才刪除活動。
  * - 打包失敗、空間不足、打包途中又有新內容：都不刪，之後再試。
@@ -19,7 +20,11 @@ const EXPORT_TTL = DAY;            // 自行下載的 ZIP 保留一天
 const SPARE_BYTES = 1024 ** 3;     // 打包後至少要留 1GB 空間
 const ANSWERS = ['yes', 'maybe', 'no'];
 const FAR = 253402300799000;       // 還沒要封存（進行中的專案）
-const MAX_TASKS = 200, MAX_OPTIONS = 10;
+const MAX_TASKS = 200, MAX_OPTIONS = 10, MAX_EXPENSES = 300, MAX_MEMBERS = 200;
+const REPEAT_LEAD = 30;            // 每年重複：下次開始前幾天建立
+// 幣別：符號、小數位數。金額一律存最小單位的整數
+const CURRENCIES = { TWD: ['NT$', 0], USD: ['US$', 2], JPY: ['¥', 0], KRW: ['₩', 0], CNY: ['CN¥', 2], HKD: ['HK$', 2], EUR: ['€', 2], THB: ['฿', 2], SGD: ['S$', 2], GBP: ['£', 2] };
+const money = (n, cur) => { const [sym, d] = CURRENCIES[cur] || CURRENCIES.TWD; return `${n < 0 ? '-' : ''}${sym}${(Math.abs(n) / 10 ** d).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`; };
 
 module.exports = function createEvents(ctx) {
   const { db, q, now, fail, route, getUser, isMember, requireMember, memberIds, areFriends, blockedEither, chatSummary,
@@ -88,9 +93,52 @@ module.exports = function createEvents(ctx) {
     created_by INTEGER,
     created_at INTEGER NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS idx_event_tasks ON event_tasks(chat_id);`);
+  CREATE INDEX IF NOT EXISTS idx_event_tasks ON event_tasks(chat_id);
+  -- 分帳：cost 是花費，pay 是還錢（payer 付給 shares 裡的那一位）。刪除帳號或退出後紀錄仍保留，別人的帳才對得起來
+  CREATE TABLE IF NOT EXISTS event_expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL REFERENCES events(chat_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'cost',
+    text TEXT NOT NULL DEFAULT '',
+    amount INTEGER NOT NULL,
+    payer_id INTEGER NOT NULL,
+    custom INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_event_expenses ON event_expenses(chat_id);
+  CREATE TABLE IF NOT EXISTS event_shares (
+    expense_id INTEGER NOT NULL REFERENCES event_expenses(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    amount INTEGER NOT NULL,
+    PRIMARY KEY (expense_id, user_id)
+  );
+  -- 每年重複：等著建立的下一次
+  CREATE TABLE IF NOT EXISTS event_series (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    from_chat INTEGER REFERENCES chats(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    place TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    tz TEXT NOT NULL,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    repeat_md TEXT NOT NULL DEFAULT '',
+    members TEXT NOT NULL
+  );`);
   // 第一版的資料庫升級
   if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'kind')) db.exec("ALTER TABLE events ADD COLUMN kind TEXT NOT NULL DEFAULT 'event'");
+  // 第二版的資料庫升級
+  {
+    const cols = new Set(db.prepare('PRAGMA table_info(events)').all().map((c) => c.name));
+    if (!cols.has('repeat')) db.exec('ALTER TABLE events ADD COLUMN repeat INTEGER NOT NULL DEFAULT 0');
+    if (!cols.has('repeat_md')) db.exec("ALTER TABLE events ADD COLUMN repeat_md TEXT NOT NULL DEFAULT ''"); // 2/29 的活動記住原本的日子
+    if (!cols.has('join_token')) db.exec('ALTER TABLE events ADD COLUMN join_token TEXT');
+    if (!cols.has('currency')) db.exec("ALTER TABLE events ADD COLUMN currency TEXT NOT NULL DEFAULT 'TWD'");
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_events_join ON events(join_token)');
+  }
 
   const getEvent = (chatId) => q('SELECT * FROM events WHERE chat_id = ?').get(Number(chatId));
   const chatName = (chatId) => q('SELECT name FROM chats WHERE id = ?').get(chatId)?.name || '';
@@ -108,8 +156,45 @@ module.exports = function createEvents(ctx) {
     };
   }
 
+  // ── 分帳計算：balance 正的是該收、負的是該付
+  function expenseList(chatId) {
+    const shares = new Map();
+    for (const s of q('SELECT s.* FROM event_shares s JOIN event_expenses x ON x.id = s.expense_id WHERE x.chat_id = ? ORDER BY s.user_id').all(chatId)) {
+      if (!shares.has(s.expense_id)) shares.set(s.expense_id, {});
+      shares.get(s.expense_id)[s.user_id] = s.amount;
+    }
+    return q('SELECT * FROM event_expenses WHERE chat_id = ? ORDER BY id').all(chatId)
+      .map((x) => ({ id: x.id, kind: x.kind, text: x.text, amount: x.amount, payerId: x.payer_id, custom: !!x.custom, shares: shares.get(x.id) || {}, createdBy: x.created_by, createdAt: x.created_at }));
+  }
+  function balancesOf(items) {
+    const b = new Map(), add = (id, n) => b.set(id, (b.get(id) || 0) + n);
+    for (const x of items) { add(x.payerId, x.amount); for (const [id, n] of Object.entries(x.shares)) add(Number(id), -n); }
+    return b;
+  }
+  /** 建議怎麼還：每次讓欠最多的人還給該收最多的人 */
+  function transfersOf(balances) {
+    const sort = (l) => l.sort((a, b) => b.n - a.n || a.id - b.id), all = [...balances].map(([id, n]) => ({ id, n }));
+    const owe = sort(all.filter((x) => x.n < 0).map((x) => ({ id: x.id, n: -x.n }))), get = sort(all.filter((x) => x.n > 0)), list = [];
+    while (owe.length && get.length) {
+      const n = Math.min(owe[0].n, get[0].n);
+      list.push({ from: owe[0].id, to: get[0].id, amount: n });
+      owe[0].n -= n; get[0].n -= n;
+      if (!owe[0].n) owe.shift();
+      if (!get[0].n) get.shift();
+      sort(owe); sort(get);
+    }
+    return list;
+  }
+  function billSummary(e, uid) {
+    const r = q("SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(CASE WHEN kind = 'cost' THEN amount ELSE 0 END) AS total, SUM(CASE WHEN payer_id = ? THEN amount ELSE 0 END) AS paid FROM event_expenses WHERE chat_id = ?").get(uid, e.chat_id);
+    if (!r.n) return { count: 0, currency: e.currency };
+    const owe = q('SELECT SUM(s.amount) AS n FROM event_shares s JOIN event_expenses x ON x.id = s.expense_id WHERE x.chat_id = ? AND s.user_id = ?').get(e.chat_id, uid).n || 0;
+    return { count: r.n, currency: e.currency, total: r.total, mine: r.paid - owe, rev: `${r.n}-${r.u}` };
+  }
+  const repeating = (e) => e.repeat > 0;
+
   /** 放進聊天室資料的活動欄位；一般群組是 undefined */
-  function summary(chatId) {
+  function summary(chatId, uid = 0) {
     const e = getEvent(chatId);
     if (!e) return undefined;
     const canExtendDays = e.extra_days + EXTEND_DAYS <= MAX_EXTRA_DAYS;
@@ -117,6 +202,7 @@ module.exports = function createEvents(ctx) {
       hostId: e.host_id, startsAt: e.starts_at, endsAt: e.ends_at, tz: e.tz, place: e.place, detail: e.detail,
       kind: e.kind, done: e.status === 'done', hosts: coHosts(chatId), tasks: taskList(chatId), poll: pollOf(chatId),
       canceled: e.status === 'canceled', archiveAt: e.archive_at === FAR ? null : e.archive_at, canExtend: e.archive_at !== FAR && canExtendDays,
+      repeat: repeating(e), bill: billSummary(e, uid),
       rsvp: Object.fromEntries(q('SELECT user_id, answer FROM event_rsvp WHERE chat_id = ?').all(chatId).map((r) => [r.user_id, r.answer])),
     };
   }
@@ -133,6 +219,22 @@ module.exports = function createEvents(ctx) {
     : !e.starts_at ? (en ? 'Date not decided' : '日期未定') : parts(e.starts_at, e.tz).key === parts(e.ends_at, e.tz).key
     ? `${dateText(e.starts_at, e.tz, en)} ${parts(e.starts_at, e.tz).hm} – ${parts(e.ends_at, e.tz).hm}`
     : `${dateText(e.starts_at, e.tz, en)} ${parts(e.starts_at, e.tz).hm} – ${dateText(e.ends_at, e.tz, en)} ${parts(e.ends_at, e.tz).hm}`;
+  /** 某時區的當地時間 → 毫秒（日光節約時間也正確） */
+  function localMs(y, mo, d, h, mi, tz) {
+    const want = Date.UTC(y, mo - 1, d, h, mi);
+    let ms = want;
+    for (let i = 0; i < 2; i++) { const p = parts(ms, tz); ms += want - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute); }
+    return ms;
+  }
+  /** 明年（或之後第一個還沒開始的年份）的同一天、同一個當地時間 */
+  function nextYearly(s, tz, md, after) {
+    const p = parts(s, tz), [mo, d] = (md || `${p.month}-${p.day}`).split('-').map(Number);
+    for (let y = Number(p.year) + 1; ; y++) {
+      const leap = new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
+      const ms = localMs(y, mo, mo === 2 && d === 29 && !leap ? 28 : d, Number(p.hour), Number(p.minute), tz);
+      if (ms > after) return ms;
+    }
+  }
   function dosTime(ms, tz) {
     const p = parts(ms, tz);
     return { time: (p.hour << 11) | (p.minute << 5) | (p.second >> 1), date: ((Math.max(1980, p.year) - 1980) << 9) | (p.month << 5) | Number(p.day) };
@@ -216,22 +318,26 @@ module.exports = function createEvents(ctx) {
   const closePoll = (id) => { q('DELETE FROM event_options WHERE chat_id = ?').run(id); q('DELETE FROM event_voters WHERE chat_id = ?').run(id); };
   const out = (chatId, user) => ({ chat: chatSummary(chatId, user.id) });
 
+  function checkRepeat(s, e) { if (e - s > 300 * DAY) fail(400, '活動太長，不能每年重複'); return 1; }
+  const dropSeries = (chatId) => { for (const r of q('SELECT owner_id FROM event_series WHERE from_chat = ?').all(chatId)) sendToUser(r.owner_id, { type: 'event_series' }); q('DELETE FROM event_series WHERE from_chat = ?').run(chatId); };
+
   // ── API
   route('POST', '/api/events', ({ user, body }) => {
     const name = eventName(body.name), t = now(), kind = body.kind === 'project' ? 'project' : 'event';
     const options = kind === 'event' && body.options ? optionTimes(body.options) : null;
     const { s, e } = kind === 'project' ? { s: 0, e: deadline(body.endsAt) } : options ? { s: 0, e: 0 } : times(body);
     const ids = [...new Set((Array.isArray(body.memberIds) ? body.memberIds : []).map(Number))].filter((id) => id !== user.id && getUser(id));
-    if (ids.length > 200) fail(400, '一個活動最多邀請 200 人');
+    if (ids.length > MAX_MEMBERS) fail(400, '一個活動最多邀請 200 人');
     if (ids.some((id) => !canInvite(user.id, id))) fail(403, '只能邀請好友或同群組的人');
+    const repeat = kind === 'event' && !options && body.repeat ? checkRepeat(s, e) : 0;
     const archive = kind === 'project' ? FAR : options ? undecidedArchive(options) : e + KEEP_DAYS * DAY;
     let id;
     db.exec('BEGIN');
     try {
       id = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('group', ?, ?, ?)`).run(name, user.id, t).lastInsertRowid);
       for (const uid of [user.id, ...ids]) q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, uid, t);
-      q(`INSERT INTO events (chat_id, host_id, kind, starts_at, ends_at, tz, place, detail, archive_at, sent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, user.id, kind, s, e, timezone(body.tz), text(body.place, 100), text(body.detail, 1000), archive, kind === 'project' ? sentFor(e || Infinity, archive) : s ? sentFor(s, archive) : '', t);
+      q(`INSERT INTO events (chat_id, host_id, kind, starts_at, ends_at, tz, place, detail, archive_at, sent, repeat, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, user.id, kind, s, e, timezone(body.tz), text(body.place, 100), text(body.detail, 1000), archive, kind === 'project' ? sentFor(e || Infinity, archive) : s ? sentFor(s, archive) : '', repeat, t);
       if (options) for (const o of options) q('INSERT INTO event_options (chat_id, starts_at, ends_at) VALUES (?, ?, ?)').run(id, o.s, o.e);
       q("INSERT INTO event_rsvp (chat_id, user_id, answer, at) VALUES (?, ?, 'yes', ?)").run(id, user.id, t);
       db.exec('COMMIT');
@@ -249,6 +355,7 @@ module.exports = function createEvents(ctx) {
     const name = body.name === undefined ? chatName(id) : eventName(body.name);
     const place = body.place === undefined ? e.place : text(body.place, 100), detail = body.detail === undefined ? e.detail : text(body.detail, 1000);
     let moved = false;
+    if (!project && body.repeat && (body.startsAt !== undefined || e.starts_at)) checkRepeat(Number(body.startsAt ?? e.starts_at), Number(body.endsAt ?? e.ends_at));
     if (project && body.endsAt !== undefined && (Number(body.endsAt) || 0) !== e.ends_at) {
       const d = deadline(body.endsAt);
       moved = true;
@@ -261,9 +368,21 @@ module.exports = function createEvents(ctx) {
       // 改期：提醒重新算，封存時間跟著新的結束時間
       q('UPDATE events SET starts_at = ?, ends_at = ?, tz = ?, archive_at = ?, extra_days = 0, sent = ?, retry_at = 0, fails = 0 WHERE chat_id = ?')
         .run(n.s, n.e, timezone(body.tz || e.tz), archive, sentFor(n.s, archive), id);
+      // 已經排好明年的活動又改期：作廢，等這次結束再排
+      if (repeating(e)) q("UPDATE events SET repeat = 1 WHERE chat_id = ?").run(id);
+      q("UPDATE events SET repeat_md = '' WHERE chat_id = ?").run(id);
+      dropSeries(id);
+    }
+    let toggled = false;
+    if (!project && body.repeat !== undefined && !!body.repeat !== repeating(getEvent(id))) {
+      if (body.repeat && !getEvent(id).starts_at) fail(400, '日期還沒決定，請先投票');
+      toggled = true;
+      q('UPDATE events SET repeat = ? WHERE chat_id = ?').run(body.repeat ? 1 : 0, id);
+      if (!body.repeat) dropSeries(id);
+      setImmediate(tick);
     }
     const changed = name !== chatName(id) || place !== e.place || detail !== e.detail;
-    if (!moved && !changed) return out(id, user);
+    if (!moved && !changed) { if (toggled) pushChatToMembers(id); return out(id, user); }
     q('UPDATE events SET place = ?, detail = ? WHERE chat_id = ?').run(place, detail, id);
     q('UPDATE chats SET name = ? WHERE id = ?').run(name, id);
     postMessage(id, null, 'system', project ? `${user.display_name} 更新了專案資訊` : moved ? `${user.display_name} 更改了活動時間` : `${user.display_name} 更新了活動資訊`);
@@ -297,7 +416,8 @@ module.exports = function createEvents(ctx) {
     if (e.status === 'canceled') return out(id, user);
     if (e.kind === 'project') fail(400, '專案請用「結案」');
     if (e.starts_at && e.ends_at <= now()) fail(400, '活動已經結束了');
-    q("UPDATE events SET status = 'canceled', archive_at = ?, sent = 'd1,h1,w7', retry_at = 0, fails = 0 WHERE chat_id = ?").run(now() + CANCEL_DAYS * DAY, id);
+    dropSeries(id);
+    q("UPDATE events SET status = 'canceled', repeat = 0, archive_at = ?, sent = 'd1,h1,w7', retry_at = 0, fails = 0 WHERE chat_id = ?").run(now() + CANCEL_DAYS * DAY, id);
     postMessage(id, null, 'system', `${user.display_name} 取消了活動，${CANCEL_DAYS} 天後封存`);
     pushChatToMembers(id);
     for (const uid of memberIds(id)) if (uid !== user.id) notify(uid, id, '活動取消了', 'This event was canceled');
@@ -394,6 +514,7 @@ module.exports = function createEvents(ctx) {
     q('DELETE FROM event_hosts WHERE chat_id = ? AND user_id = ?').run(id, to);
     q('INSERT OR IGNORE INTO event_hosts (chat_id, user_id) VALUES (?, ?)').run(id, user.id);
     q('UPDATE events SET host_id = ? WHERE chat_id = ?').run(to, id);
+    moveSeries(id, to);
     postMessage(id, null, 'system', `${getUser(to).display_name} 現在是主揪`);
     pushChatToMembers(id);
     notify(to, id, '你現在是主揪，封存後會存到你的筆記', 'You’re now the host. The archive will be saved to your notes.');
@@ -535,6 +656,7 @@ module.exports = function createEvents(ctx) {
   // 轉成一般群組：不再封存、不會刪除
   route('POST', '/api/events/:id/keep', ({ user, params }) => {
     const id = Number(params.id), e = hostOnly(user, id);
+    dropSeries(id);
     q('DELETE FROM events WHERE chat_id = ?').run(id);
     postMessage(id, null, 'system', `${user.display_name} 把${e.kind === 'project' ? '專案' : '活動'}改成一般群組，內容會一直保留`);
     pushChatToMembers(id);
@@ -551,6 +673,191 @@ module.exports = function createEvents(ctx) {
     return { ok: true };
   });
 
+  // ── 分帳：只記帳和算誰該付誰，不經手錢
+  const nameOf = (id) => getUser(id)?.display_name || null;
+  function billOut(id) {
+    const e = getEvent(id), items = expenseList(id), balances = balancesOf(items);
+    const people = [...new Set([...balances.keys(), ...items.map((x) => x.createdBy)])];
+    return { currency: e.currency, items, balances: Object.fromEntries(balances), transfers: transfersOf(balances), names: Object.fromEntries(people.map((p) => [p, nameOf(p)])) };
+  }
+  const billAnd = (id, user) => ({ ...out(id, user), bill: billOut(id) });
+  /** 帳上可以出現的人：現在的成員，加上已經在帳上的人（退出後仍要能結清） */
+  const billPeople = (id) => new Set([...memberIds(id), ...balancesOf(expenseList(id)).keys()]);
+  function expenseFields(id, body) {
+    const amount = Number(body.amount), people = billPeople(id), payer = Number(body.payerId);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1e11) fail(400, '請輸入正確的金額');
+    if (!people.has(payer)) fail(400, '請選擇誰付的錢');
+    let shares;
+    if (body.shares && typeof body.shares === 'object') {
+      shares = Object.entries(body.shares).map(([k, v]) => [Number(k), Number(v)]).filter(([, v]) => v !== 0);
+      if (shares.some(([, v]) => !Number.isSafeInteger(v) || v < 0)) fail(400, '請輸入正確的金額');
+      if (shares.reduce((a, [, v]) => a + v, 0) !== amount) fail(400, '每個人的金額加起來要等於總金額');
+    } else {
+      const ids = [...new Set((Array.isArray(body.splitIds) ? body.splitIds : []).map(Number))].sort((a, b) => a - b);
+      // 除不盡的零頭由前面幾位各多分擔一個最小單位，總和一定等於總金額
+      const base = ids.length ? Math.floor(amount / ids.length) : 0, rest = amount - base * ids.length;
+      shares = ids.map((x, i) => [x, base + (i < rest ? 1 : 0)]).filter(([, v]) => v > 0);
+    }
+    if (!shares.length) fail(400, '請選擇要分攤的人');
+    if (shares.some(([x]) => !people.has(x))) fail(400, '只能選活動裡的成員');
+    return { amount, payer, shares, custom: body.shares ? 1 : 0 };
+  }
+  function setShares(xid, shares) {
+    q('DELETE FROM event_shares WHERE expense_id = ?').run(xid);
+    for (const [u, n] of shares) q('INSERT INTO event_shares (expense_id, user_id, amount) VALUES (?, ?, ?)').run(xid, u, n);
+  }
+  function inTx(fn) { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (err) { db.exec('ROLLBACK'); throw err; } }
+  function addExpense(id, user, kind, label, f) {
+    const t = now();
+    if (q('SELECT COUNT(*) AS n FROM event_expenses WHERE chat_id = ?').get(id).n >= MAX_EXPENSES) fail(400, `分帳最多 ${MAX_EXPENSES} 筆`);
+    inTx(() => {
+      const xid = Number(q('INSERT INTO event_expenses (chat_id, kind, text, amount, payer_id, custom, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, label, f.amount, f.payer, f.custom, user.id, t, t).lastInsertRowid);
+      setShares(xid, f.shares);
+    });
+    pushChatToMembers(id);
+  }
+  function expenseText(v) { const s = text(String(v ?? '').replace(/[\r\n]+/g, ' '), 60); if (!s) fail(400, '請輸入項目名稱'); return s; }
+  route('GET', '/api/events/:id/bill', ({ user, params }) => { const id = Number(params.id); memberOnly(user, id); return { bill: billOut(id) }; });
+  route('POST', '/api/events/:id/bill', ({ user, params, body }) => {
+    const id = Number(params.id), e = memberOnly(user, id), label = expenseText(body.text), f = expenseFields(id, body);
+    // 第一筆決定幣別，之後整個活動都用同一種
+    if (!q('SELECT 1 FROM event_expenses WHERE chat_id = ?').get(id)) q('UPDATE events SET currency = ? WHERE chat_id = ?').run(Object.hasOwn(CURRENCIES, String(body.currency)) ? String(body.currency) : e.currency, id);
+    else if (body.currency && body.currency !== e.currency) fail(409, '剛剛有人記了第一筆，幣別不同，請重新打開再記');
+    addExpense(id, user, 'cost', label, f);
+    const cur = getEvent(id).currency;
+    for (const [u, n] of f.shares) if (u !== user.id && isMember(u, id)) notify(u, id, `${user.display_name} 記了一筆：${label} ${money(f.amount, cur)}，你分攤 ${money(n, cur)}`, `${user.display_name} added ${label} ${money(f.amount, cur)}. Your share: ${money(n, cur)}`);
+    return billAnd(id, user);
+  });
+  const getExpense = (id, xid) => q('SELECT * FROM event_expenses WHERE id = ? AND chat_id = ?').get(Number(xid), id) || fail(404, '這一筆已經被刪除了');
+  const canEditExpense = (user, e, x) => [x.created_by, x.payer_id].includes(user.id) || isManager(user.id, e);
+  route('PATCH', '/api/events/:id/bill/:xid', ({ user, params, body }) => {
+    const id = Number(params.id), e = memberOnly(user, id), x = getExpense(id, params.xid);
+    if (x.kind !== 'cost') fail(400, '還款紀錄不能修改，請刪除後重新記');
+    if (!canEditExpense(user, e, x)) fail(403, '只有記帳的人、付錢的人和主揪可以修改');
+    const label = expenseText(body.text), f = expenseFields(id, body);
+    inTx(() => {
+      q('UPDATE event_expenses SET text = ?, amount = ?, payer_id = ?, custom = ?, updated_at = ? WHERE id = ?').run(label, f.amount, f.payer, f.custom, now(), x.id);
+      setShares(x.id, f.shares);
+    });
+    pushChatToMembers(id);
+    return billAnd(id, user);
+  });
+  route('DELETE', '/api/events/:id/bill/:xid', ({ user, params }) => {
+    const id = Number(params.id), e = memberOnly(user, id), x = getExpense(id, params.xid);
+    const payee = x.kind === 'pay' && !!q('SELECT 1 FROM event_shares WHERE expense_id = ? AND user_id = ?').get(x.id, user.id);
+    if (!payee && !canEditExpense(user, e, x)) fail(403, '只有記帳的人、付錢的人和主揪可以刪除');
+    q('DELETE FROM event_expenses WHERE id = ?').run(x.id);
+    pushChatToMembers(id);
+    return billAnd(id, user);
+  });
+  // 記下「已經還錢了」：付的人、收的人或主揪都能記；金額不能超過目前該還的，避免兩個人同時按變成還兩次
+  route('POST', '/api/events/:id/settle', ({ user, params, body }) => {
+    const id = Number(params.id), e = memberOnly(user, id), from = Number(body.from), to = Number(body.to), amount = Number(body.amount);
+    if (![from, to].includes(user.id) && !isManager(user.id, e)) fail(403, '只有付款的人、收款的人和主揪可以記');
+    const b = balancesOf(expenseList(id));
+    if (from === to || !Number.isSafeInteger(amount) || amount <= 0 || amount > Math.min(-(b.get(from) || 0), b.get(to) || 0)) fail(409, '帳目剛剛有變動，請看一下最新的金額');
+    addExpense(id, user, 'pay', '', { amount, payer: from, shares: [[to, amount]], custom: 0 });
+    const m = money(amount, e.currency);
+    for (const u of [from, to]) if (u !== user.id && isMember(u, id)) notify(u, id, `已記下還款：${nameOf(from)} 付給 ${nameOf(to)} ${m}`, `Payment recorded: ${nameOf(from)} paid ${nameOf(to)} ${m}`);
+    return billAnd(id, user);
+  });
+
+  // ── 掃 QR code 加入：主揪和共同主揪可以出示、重設、關閉。加入前先看到活動是什麼
+  const joinOpen = (e) => e.status === 'active' && (e.kind === 'project' || !e.starts_at || e.ends_at > now());
+  route('POST', '/api/events/:id/qr', ({ user, params, body }) => {
+    const id = Number(params.id), e = managerOnly(user, id);
+    if (!joinOpen(e)) fail(400, '已經結束了，不能再加入');
+    let token = e.join_token;
+    if (!token || body.reset) { token = crypto.randomBytes(18).toString('base64url'); q('UPDATE events SET join_token = ? WHERE chat_id = ?').run(token, id); }
+    return { token };
+  });
+  route('DELETE', '/api/events/:id/qr', ({ user, params }) => { const id = Number(params.id); managerOnly(user, id); q('UPDATE events SET join_token = NULL WHERE chat_id = ?').run(id); return { ok: true }; });
+  const joinTries = new Map(); // uid → 最近 10 分鐘的次數，防止亂猜
+  function byToken(user, body) {
+    const t = now(), tries = (joinTries.get(user.id) || []).filter((x) => x > t - 10 * MIN), token = String(body.token || '').trim();
+    if (tries.length >= 60) fail(429, '掃描太多次了，請稍後再試');
+    tries.push(t); joinTries.set(user.id, tries);
+    const e = /^[\w-]{16,64}$/.test(token) ? q('SELECT * FROM events WHERE join_token = ?').get(token) : null;
+    if (!e || (!isMember(user.id, e.chat_id) && (!joinOpen(e) || blockedEither(user.id, e.host_id)))) fail(404, '這個 QR code 已失效，請主揪重新出示');
+    return e;
+  }
+  route('POST', '/api/events/join/preview', ({ user, body }) => {
+    const e = byToken(user, body);
+    if (isMember(user.id, e.chat_id)) return { chatId: e.chat_id };
+    return { event: { kind: e.kind, name: chatName(e.chat_id), startsAt: e.starts_at, endsAt: e.ends_at, place: e.place, host: nameOf(e.host_id), people: memberIds(e.chat_id).length } };
+  });
+  route('POST', '/api/events/join', ({ user, body }) => {
+    const e = byToken(user, body), id = e.chat_id;
+    if (!isMember(user.id, id)) {
+      if (memberIds(id).length >= MAX_MEMBERS) fail(400, '人數已經滿了');
+      q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(id, user.id, now());
+      postMessage(id, null, 'system', `${user.display_name} 掃描 QR code 加入了${label(id)}`);
+      pushChatToMembers(id);
+      for (const u of [e.host_id, ...coHosts(id)]) notify(u, id, `${user.display_name} 掃描 QR code 加入了`, `${user.display_name} joined with the QR code`);
+    }
+    return out(id, user);
+  });
+  // 用 QR code 可能有不認識的人進來，所以主揪可以移除成員；同時換掉 QR code，對方才不會又掃進來
+  route('POST', '/api/events/:id/remove', ({ user, params, body }) => {
+    const id = Number(params.id), uid = Number(body.userId);
+    hostOnly(user, id);
+    if (uid === user.id || !isMember(uid, id)) fail(400, '只能選活動裡的成員');
+    q('DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?').run(id, uid);
+    q('UPDATE events SET join_token = NULL WHERE chat_id = ?').run(id);
+    sendToUser(uid, { type: 'chat_removed', chatId: id });
+    postMessage(id, null, 'system', `${user.display_name} 把 ${nameOf(uid)} 移出${label(id)}`);
+    afterLeave(id, uid);
+    pushChatToMembers(id);
+    return out(id, user);
+  });
+
+  // ── 每年重複
+  const moveSeries = (chatId, owner) => {
+    for (const r of q('SELECT * FROM event_series WHERE from_chat = ?').all(chatId)) { q('UPDATE event_series SET owner_id = ? WHERE id = ?').run(owner, r.id); for (const u of [r.owner_id, owner]) sendToUser(u, { type: 'event_series' }); }
+  };
+  const seriesOut = (uid) => ({ series: q('SELECT * FROM event_series WHERE owner_id = ? ORDER BY starts_at').all(uid).map((r) => ({ id: r.id, name: r.name, place: r.place, startsAt: r.starts_at, endsAt: r.ends_at, createAt: r.starts_at - REPEAT_LEAD * DAY, people: new Set([uid, ...JSON.parse(r.members)]).size })) });
+  route('GET', '/api/event-series', ({ user }) => seriesOut(user.id));
+  const ownSeries = (user, id) => q('SELECT * FROM event_series WHERE id = ? AND owner_id = ?').get(Number(id), user.id) || fail(404, '已經不在每年重複的清單裡了');
+  route('DELETE', '/api/event-series/:id', ({ user, params }) => {
+    const r = ownSeries(user, params.id);
+    q('DELETE FROM event_series WHERE id = ?').run(r.id);
+    if (r.from_chat) q('UPDATE events SET repeat = 0 WHERE chat_id = ?').run(r.from_chat);
+    if (r.from_chat && getEvent(r.from_chat)) pushChatToMembers(r.from_chat);
+    return seriesOut(user.id);
+  });
+  route('POST', '/api/event-series/:id/create', ({ user, params }) => { const id = spawn(ownSeries(user, params.id)); return { ...out(id, user), ...seriesOut(user.id) }; });
+  /** 活動結束：把下一次存起來。名單是結束時的成員 */
+  function schedule(e) {
+    const s = nextYearly(e.starts_at, e.tz, e.repeat_md, now()), p = parts(e.starts_at, e.tz), md = e.repeat_md || (p.month === '02' && p.day === '29' ? '02-29' : '');
+    inTx(() => {
+      q('DELETE FROM event_series WHERE from_chat = ?').run(e.chat_id);
+      q('INSERT INTO event_series (owner_id, from_chat, name, place, detail, tz, starts_at, ends_at, repeat_md, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(e.host_id, e.chat_id, chatName(e.chat_id), e.place, e.detail, e.tz, s, s + e.ends_at - e.starts_at, md, JSON.stringify(memberIds(e.chat_id)));
+      q('UPDATE events SET repeat = 2 WHERE chat_id = ?').run(e.chat_id);
+    });
+    sendToUser(e.host_id, { type: 'event_series' });
+  }
+  function spawn(r) {
+    const t = now(), host = getUser(r.owner_id), len = r.ends_at - r.starts_at, s = r.starts_at > t ? r.starts_at : nextYearly(r.starts_at, r.tz, r.repeat_md, t); // 停機錯過了就排下一年
+    const ids = JSON.parse(r.members).filter((id) => id !== host.id && getUser(id) && !getUser(id).banned && !blockedEither(host.id, id)), archive = s + len + KEEP_DAYS * DAY;
+    const id = inTx(() => {
+      const c = Number(q(`INSERT INTO chats (type, name, created_by, created_at) VALUES ('group', ?, ?, ?)`).run(r.name, host.id, t).lastInsertRowid);
+      for (const uid of [host.id, ...ids]) q('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (?, ?, ?)').run(c, uid, t);
+      q(`INSERT INTO events (chat_id, host_id, kind, starts_at, ends_at, tz, place, detail, archive_at, sent, repeat, repeat_md, created_at) VALUES (?, ?, 'event', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+        .run(c, host.id, s, s + len, r.tz, r.place, r.detail, archive, sentFor(s, archive), r.repeat_md, t);
+      q("INSERT INTO event_rsvp (chat_id, user_id, answer, at) VALUES (?, ?, 'yes', ?)").run(c, host.id, t);
+      q('DELETE FROM event_series WHERE id = ?').run(r.id);
+      if (r.from_chat) q('UPDATE events SET repeat = 0 WHERE chat_id = ?').run(r.from_chat); // 接下來由新活動重複下去
+      return c;
+    });
+    postMessage(id, null, 'system', `每年一次的「${r.name}」又要到了，請回覆能不能參加`);
+    pushChatToMembers(id);
+    if (r.from_chat && getEvent(r.from_chat)) pushChatToMembers(r.from_chat);
+    sendToUser(host.id, { type: 'event_series' });
+    for (const u of [host.id, ...ids]) notify(u, id, `每年一次的活動又要到了：${shortTime(s, r.tz)}`, `It’s almost time again: ${shortTime(s, r.tz, true)}`);
+    return id;
+  }
+
   // ── 成員變動（server.js 的群組 API 會呼叫）
   /** 主揪不在活動裡了：交給下一位（優先選共同主揪，再來是會參加、比較早加入的人） */
   function ensureHost(chatId) {
@@ -561,6 +868,9 @@ module.exports = function createEvents(ctx) {
       WHERE m.chat_id = ? ORDER BY (h.user_id IS NOT NULL) DESC, (r.answer = 'yes') DESC, m.joined_at, m.rowid LIMIT 1`).get(chatId)?.user_id;
     if (!next) return;
     q('UPDATE events SET host_id = ? WHERE chat_id = ?').run(next, chatId);
+    moveSeries(chatId, next);
+    // 原主揪刪除帳號時，排好的下一次會一起被刪掉：重新排給新主揪
+    if (e.repeat === 2 && !q('SELECT 1 FROM event_series WHERE from_chat = ?').get(chatId)) q('UPDATE events SET repeat = 1 WHERE chat_id = ?').run(chatId);
     q('DELETE FROM event_hosts WHERE chat_id = ? AND user_id = ?').run(chatId, next);
     postMessage(chatId, null, 'system', `${getUser(next).display_name} 現在是主揪`);
     notify(next, chatId, '你現在是這個活動的主揪，活動封存後會存到你的筆記', 'You’re now the host. The archive will be saved to your notes.');
@@ -574,6 +884,7 @@ module.exports = function createEvents(ctx) {
     q('DELETE FROM event_voters WHERE chat_id = ? AND user_id = ?').run(chatId, uid);
     q('DELETE FROM event_votes WHERE user_id = ? AND option_id IN (SELECT id FROM event_options WHERE chat_id = ?)').run(uid, chatId);
     q('UPDATE event_tasks SET assignee_id = NULL WHERE chat_id = ? AND assignee_id = ?').run(chatId, uid);
+    for (const r of q('SELECT id, members FROM event_series WHERE from_chat = ?').all(chatId)) q('UPDATE event_series SET members = ? WHERE id = ?').run(JSON.stringify(JSON.parse(r.members).filter((x) => x !== uid)), r.id);
     ensureHost(chatId);
   }
 
@@ -606,7 +917,7 @@ h1{font-size:1.6em;margin:0 0 6px}h2{font-size:1.1em;margin:32px 0 10px}.info{ba
       q('SELECT COUNT(*) AS n, MAX(i.id) AS id FROM album_items i JOIN albums a ON a.id = i.album_id WHERE a.chat_id = ?').get(chatId),
       q('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM albums WHERE chat_id = ?').get(chatId),
       q('SELECT host_id, starts_at, ends_at, status, archive_at, place, detail FROM events WHERE chat_id = ?').get(chatId), chatName(chatId),
-      q('SELECT user_id, answer FROM event_rsvp WHERE chat_id = ? ORDER BY user_id').all(chatId), taskList(chatId), pollOf(chatId), coHosts(chatId),
+      q('SELECT user_id, answer FROM event_rsvp WHERE chat_id = ? ORDER BY user_id').all(chatId), taskList(chatId), pollOf(chatId), coHosts(chatId), expenseList(chatId), getEvent(chatId)?.currency,
     ]);
   }
 
@@ -657,6 +968,14 @@ h1{font-size:1.6em;margin:0 0 6px}h2{font-size:1.1em;margin:32px 0 10px}.info{ba
     const tasks = taskList(chatId), poll = pollOf(chatId);
     if (tasks.length) html.push(`<div class="info"><h2 style="margin-top:0">${en ? 'Tasks' : '分工清單'} ${tasks.filter((x) => x.done).length}/${tasks.length}</h2>${tasks.map((x) => `<p>${x.done ? '☑' : '☐'} ${esc(x.text)}<span class="muted">${x.assigneeId ? '　' + esc(who(x.assigneeId)) : ''}${x.dueAt ? '　' + esc(dateText(x.dueAt, tz, en)) : ''}</span></p>`).join('')}</div>`);
     if (poll) html.push(`<div class="info"><h2 style="margin-top:0">${en ? 'Date poll' : '日期投票'}</h2>${poll.options.map((o) => `<p>${esc(rangeText({ kind: 'event', starts_at: o.startsAt, ends_at: o.endsAt, tz }, en))}<span class="muted">　${esc(o.votes.map(who).join(en ? ', ' : '、') || '0')}</span></p>`).join('')}</div>`);
+    const bill = billOut(chatId);
+    if (bill.items.length) {
+      const m = (n) => esc(money(n, bill.currency)), sep = en ? ', ' : '、', arrow = (a, b, n) => `<p>${esc(who(a))} → ${esc(who(b))}　<b>${m(n)}</b></p>`;
+      html.push(`<div class="info"><h2 style="margin-top:0">${en ? 'Expenses' : '分帳'}　${m(bill.items.reduce((a, x) => a + (x.kind === 'cost' ? x.amount : 0), 0))}</h2>${bill.items.map((x) => x.kind === 'pay'
+        ? `<p>${en ? 'Paid back: ' : '還款：'}${esc(who(x.payerId))} → ${esc(who(Number(Object.keys(x.shares)[0])))}　${m(x.amount)}</p>`
+        : `<p>${esc(x.text)}　<b>${m(x.amount)}</b><span class="muted">　${en ? 'paid by ' : '付款：'}${esc(who(x.payerId))}　${en ? 'split: ' : '分攤：'}${Object.entries(x.shares).map(([u, n]) => `${esc(who(Number(u)))} ${m(n)}`).join(sep)}</span></p>`).join('')}
+<h2>${bill.transfers.length ? (en ? 'Still to pay' : '還沒結清') : (en ? 'All settled' : '已經結清')}</h2>${bill.transfers.map((x) => arrow(x.from, x.to, x.amount)).join('')}</div>`);
+    }
     let last = 0, day = '', count = 0;
     for (;;) {
       const rows = q('SELECT * FROM messages WHERE chat_id = ? AND id > ? ORDER BY id LIMIT 500').all(chatId, last);
@@ -821,6 +1140,9 @@ h1{font-size:1.6em;margin:0 0 6px}h2{font-size:1.1em;margin:32px 0 10px}.info{ba
         q('UPDATE event_tasks SET reminded = 1 WHERE id = ?').run(r.id);
         if (r.assignee_id && isMember(r.assignee_id, r.chat_id)) notify(r.assignee_id, r.chat_id, `快到期了：${r.text}`, `Due soon: ${r.text}`);
       }
+      // 每年重複：結束了就排下一次；快到了就建立
+      for (const e of q("SELECT * FROM events WHERE repeat = 1 AND status = 'active' AND starts_at > 0 AND ends_at <= ?").all(now())) { try { schedule(e); } catch (err) { console.error(err); } }
+      for (const r of q('SELECT * FROM event_series WHERE starts_at <= ?').all(now() + REPEAT_LEAD * DAY)) { try { spawn(r); } catch (err) { console.error(err); } }
       for (const { chat_id: id } of q('SELECT chat_id FROM events WHERE archive_at <= ? AND retry_at <= ? ORDER BY archive_at').all(now(), now())) {
         try { await inTurn(() => archive(id)); }
         catch (err) {

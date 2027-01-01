@@ -1631,7 +1631,7 @@ async function renderInfo() {
     h('div', { class: 'section-title' }, '照片・影片'), media,
     h('div', { class: 'section-title' }, '檔案・語音'), files,
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
-      if (!(await confirmBox(`確定要退出「${chat.name}」嗎？`))) return;
+      if (!(await confirmBox(chat.event?.bill.mine ? `你的分帳還沒結清。確定要退出「${chat.name}」嗎？` : `確定要退出「${chat.name}」嗎？`))) return;
       try { await api('DELETE', `/api/chats/${chat.id}/members/me`); } catch (e) { toast(e.message); }
     } }, chat.event ? (evProject(chat.event) ? '退出專案' : '退出活動') : '退出群組')) : null);
   R.info.replaceChildren(h('div', { class: 'side-head' }, h('h2', { style: { fontSize: '1.1em' } }, '聊天室資訊'), iconBtn('x', toggleInfo, '關閉')), body);
@@ -1678,9 +1678,11 @@ function modal(title, body, actions = [], onClose, cls = '') {
   const foot = actions.length ? h('div', { class: 'modal-foot' }, actions.map((ac) => h('button', {
     class: 'btn' + (ac.primary ? ' primary' : '') + (ac.danger ? ' danger' : ''),
     onclick: async (e) => {
-      e.currentTarget.disabled = true;
+      const btn = e.currentTarget;
+      btn.disabled = true;
       try { if ((await ac.onClick?.()) !== false) close(); }
-      catch (ex) { toast(ex.message); e.target.disabled = false; }
+      catch (ex) { toast(ex.message); }
+      finally { btn.disabled = false; } // onClick 回傳 false 代表視窗留著，按鈕要能再按
     },
   }, ac.label))) : null;
   const ov = h('div', { class: 'overlay', onpointerdown: (e) => { if (e.target === ov) close(); } },
@@ -2021,8 +2023,10 @@ async function onEvent(ev) {
       if (!ev.chat) return;
       upsertChat(ev.chat);
       refreshChat(ev.chat.id);
+      if (S.billOpen?.id === ev.chat.id) S.billOpen.check(ev.chat);
       break;
     }
+    case 'event_series': loadSeries(); break;
     case 'chat_removed': {
       S.chats.delete(ev.chatId); S.msgs.delete(ev.chatId);
       if (S.active === ev.chatId) closeChat(); else scheduleList();

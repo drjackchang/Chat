@@ -484,7 +484,7 @@ function chatSummary(chatId, userId) {
     peerGone: c.type === 'direct' && members.length < 2,
     lastMessage: last ? formatMsg(last) : null,
     pinnedMessage: c.pinned_message_id ? getMsg(c.pinned_message_id) : null,
-    event: c.type === 'group' ? events.summary(c.id) : undefined,
+    event: c.type === 'group' ? events.summary(c.id, userId) : undefined,
   };
 }
 

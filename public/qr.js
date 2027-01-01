@@ -1,7 +1,8 @@
 'use strict';
-// ───────────── QR code 加好友 ─────────────
+// ───────────── QR code 加好友、加入活動 ─────────────
 // 「我的 QR code」裡面是 https://網站/#add=<token>。對方用 App 掃描（或用手機相機掃描後打開網頁）就直接成為好友，
 // 不必再按同意：能掃到 QR code 代表本人當面出示了。用 ID 搜尋加好友則仍然要對方同意。
+// 活動的 QR code 是 https://網站/#join=<token>，掃描後先看到活動內容，按「加入」才會進去（events.js）。
 // 解碼：有 BarcodeDetector（Android、Chrome）就用它，沒有（iPhone Safari 等）才載入 jsQR。
 
 const QR_LIB = '/vendor/qrcode-1.4.4/qrcode.js';
@@ -16,26 +17,33 @@ function loadScriptOnce(src) {
   });
 }
 
-// 從網址帶進來的 #add=…：先記下來，登入後再加好友（沒登入的人掃了也不會遺失）
+// 從網址帶進來的 #add=… 或 #join=…：先記下來，登入後再處理（沒登入的人掃了也不會遺失）
 (function captureQrFromUrl() {
-  const m = /[#&]add=([\w-]{16,64})/.exec(location.hash);
+  const m = /[#&](add|join)=([\w-]{16,64})/.exec(location.hash);
   if (!m) return;
-  sessionStorage.setItem('linkup.qrAdd', m[1]);
+  sessionStorage.setItem('linkup.qrAdd', `${m[1]}=${m[2]}`);
   history.replaceState(null, '', location.pathname + location.search);
 })();
 function openQrFromUrl() {
-  const token = sessionStorage.getItem('linkup.qrAdd');
-  if (!token) return;
+  const qr = qrFromText('#' + (sessionStorage.getItem('linkup.qrAdd') || ''));
   sessionStorage.removeItem('linkup.qrAdd');
-  addFriendByQr(token);
+  if (qr) useQr(qr);
 }
 
-const qrTokenFromText = (text) => {
+const qrFromText = (text) => {
   const s = String(text || '').trim();
-  const m = /[#?&]add=([\w-]{16,64})/.exec(s);
-  if (m) return m[1];
-  return /^[\w-]{16,64}$/.test(s) ? s : null;
+  const m = /[#?&](add|join)=([\w-]{16,64})/.exec(s);
+  if (m) return { kind: m[1], token: m[2] };
+  return /^[\w-]{16,64}$/.test(s) ? { kind: 'add', token: s } : null;
 };
+const useQr = (qr) => qr.kind === 'join' ? joinEventByQr(qr.token) : addFriendByQr(qr.token);
+async function drawQr(box, hash) {
+  await loadScriptOnce(QR_LIB);
+  const qr = qrcode(0, 'M');
+  qr.addData(`${location.origin}/#${hash}`);
+  qr.make();
+  box.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+}
 
 async function addFriendByQr(token) {
   try {
@@ -59,11 +67,7 @@ async function myQrModal() {
   let token;
   async function draw(tok) {
     token = tok;
-    await loadScriptOnce(QR_LIB);
-    const qr = qrcode(0, 'M');
-    qr.addData(`${location.origin}/#add=${tok}`);
-    qr.make();
-    box.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+    await drawQr(box, `add=${tok}`);
   }
   modal('我的 QR code', body, [
     { label: '重設 QR code', onClick: async () => {
@@ -106,7 +110,7 @@ async function makeQrDecoder() {
 async function scanQrModal() {
   const video = h('video', { class: 'qr-video', playsinline: '', muted: '', autoplay: '' });
   video.muted = true; video.setAttribute('playsinline', '');
-  const hint = h('div', { class: 'qr-hint' }, '把對方的 QR code 對準框框');
+  const hint = h('div', { class: 'qr-hint' }, '把 QR code 對準框框');
   const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: '' });
   const view = h('div', { class: 'qr-scan' }, video, h('div', { class: 'qr-frame' }), hint);
   let stream, stopped = false, busy = false, decode;
@@ -118,11 +122,11 @@ async function scanQrModal() {
 
   async function found(text) {
     if (busy || stopped) return;
-    const token = qrTokenFromText(text);
-    if (!token) { hint.textContent = t('這不是 Lian 的好友 QR code'); return; }
-    busy = true; hint.textContent = t('加好友中…');
+    const qr = qrFromText(text);
+    if (!qr) { hint.textContent = t('這不是 Lian 的 QR code'); return; }
+    busy = true; hint.textContent = t(qr.kind === 'join' ? '讀取中…' : '加好友中…');
     stop();
-    if (!(await addFriendByQr(token))) close();
+    if (!(await useQr(qr))) close();
   }
 
   fileIn.onchange = async () => {
