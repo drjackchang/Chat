@@ -130,7 +130,7 @@ async function openAlbum(id) {
   };
   const itemMenu = (it, x, y) => showMenu(x, y, [
     menuItem('下載', 'download', () => downloadFile(it.attachment)),
-    menuItem('分享', 'forward', () => shareFile(it.attachment)),
+    menuItem('分享到其他 App', 'share', () => shareFile(it.attachment)),
     it.addedBy === S.me.id || album.createdBy === S.me.id || S.me.role === 'admin'
       ? menuItem('從相簿移除', 'trash', async () => {
         if (!(await confirmBox('要把這個項目從相簿移除嗎？聊天裡的原始訊息不受影響。'))) return;
@@ -164,10 +164,10 @@ function longPress(el, fn) {
 // 影片：全螢幕播放，下面一樣有下載／分享／關閉
 function videoBox(att) {
   const lb = h('div', { class: 'lightbox', onclick: (e) => { if (e.target === lb) lb.remove(); } },
-    h('video', { src: att.url, controls: true, autoplay: true, playsinline: true, class: 'lb-video' }),
+    h('video', { src: att.url, controls: true, autoplay: true, playsinline: true, class: 'lb-video', ...VIDEO_ATTRS }),
     h('div', { class: 'lb-bar' },
       lbBtn('download', '下載', () => downloadFile(att)),
-      lbBtn('forward', '分享', () => shareFile(att)),
+      lbBtn('share', '分享', () => shareFile(att)),
       lbBtn('x', '關閉', () => lb.remove())));
   document.body.append(lb);
 }

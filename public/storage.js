@@ -58,7 +58,7 @@ async function startPack(scope, kinds) {
   try {
     const r = await api('POST', '/api/pack', { ...scope, kinds, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
     if (!NATIVE) toast(t(`開始下載，共 ${r.count} 個檔案`));
-    downloadFile({ url: r.url, name: r.name });
+    downloadFile({ url: r.url, name: r.name }, true);
   } catch (e) { toast(e.message); }
 }
 

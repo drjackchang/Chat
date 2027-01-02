@@ -58,6 +58,7 @@ const ICONS = {
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   bellOff: '<path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/>',
   file: '<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>',
+  share: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
@@ -1125,7 +1126,7 @@ function msgEl(m, prev, chat) {
     const a = m.attachment;
     const img = mediaNode(m, () => sized(h('img', { src: a.url, alt: a.name, loading: 'lazy', onclick: () => lightbox(a, m) }), a));
     bubble = h('div', { class: 'bubble media' }, m.replyTo ? quoteEl(m.replyTo) : null, img);
-  } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, mediaNode(m, () => sized(h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true }), a(m))));
+  } else if (m.type === 'video') bubble = h('div', { class: 'bubble media' }, mediaNode(m, () => sized(h('video', { src: a(m).url, controls: true, preload: 'metadata', playsinline: true, ...VIDEO_ATTRS }), a(m))), isExpired(m) ? null : videoMore(a(m)));
   else if (m.type === 'audio') bubble = h('div', { class: 'bubble audio' }, mediaNode(m, () => h('audio', { src: a(m).url, controls: true, preload: 'metadata' })));
   else if (m.type === 'file' && a(m).event) bubble = h('div', { class: 'bubble' }, eventFileCard(a(m)));
   else if (m.type === 'file') {
@@ -1244,7 +1245,8 @@ function messageMenu(m, x, y) {
     m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
     (m.type === 'image' || m.type === 'video') && !isExpired(m) ? menuItem('存到相簿', 'album', () => saveMessageToAlbum(m)) : null,
     m.type === 'image' && !isExpired(m) ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
-    m.attachment && !isExpired(m) ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
+    m.attachment && !isExpired(m) ? menuItem('下載', 'download', () => downloadFile(m.attachment)) : null,
+    m.attachment && m.type !== 'sticker' && !isExpired(m) ? menuItem('分享到其他 App', 'share', () => shareFile(m.attachment)) : null,
     mine && m.type === 'text' ? menuItem('編輯', 'edit', () => startEdit(m)) : null,
     mine ? menuItem('收回', 'trash', async () => { if (await confirmBox('要收回這則訊息嗎？所有人都將看不到內容。')) wsSend({ type: 'unsend', messageId: m.id }); }, true) : null,
     !mine && m.senderId && chat.type !== 'note' ? menuItem('檢舉', 'flag', () => reportModal({ messageId: m.id, userId: m.senderId }), true) : null,
@@ -1721,7 +1723,7 @@ function lightbox(att, msg) {
     h('div', { class: 'lb-bar' },
       lbBtn('download', '下載', () => downloadFile(att)),
       msg?.id && msg.chatId ? lbBtn('album', '存到相簿', () => { lb.remove(); saveMessageToAlbum(msg); }) : null,
-      lbBtn('forward', '分享', () => shareFile(att)),
+      lbBtn('share', '分享', () => shareFile(att)),
       lbBtn('x', '關閉', () => lb.remove())));
   let s = 1, tx = 0, ty = 0, moved = false, lastTap = 0, start = null;
   const pts = new Map();
@@ -1789,24 +1791,50 @@ function lbBtn(ic, label, fn) {
   return h('button', { class: 'lb-btn', onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic), h('span', {}, label));
 }
 // 下載：原生 App 存到手機；瀏覽器用 <a download>
-function downloadFile(att) {
+function downloadFile(att, quiet) {
   if (NATIVE) return nativeDownload(att.url, att.name);
   const a = h('a', { href: att.url, download: att.name || '' });
   document.body.append(a); a.click(); a.remove();
+  if (!quiet) toast('開始下載');
 }
-// 分享：原生 App 開系統分享選單；瀏覽器能分享檔案就分享檔案，不然分享連結，再不行就複製連結
+// Android App 的 WebView 不支援播放器「⋮」裡的下載（按了沒反應），拿掉它，改用右上角的按鈕
+const VIDEO_ATTRS = ANDROID ? { controlslist: 'nodownload' } : {};
+// 聊天裡的影片：右上角的按鈕，開「下載、分享到其他 App」（觸控螢幕才顯示，電腦用訊息旁的「更多」）
+function videoMore(att) {
+  return h('button', { class: 'vid-more', title: '下載或分享', onclick: (e) => {
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, [menuItem('下載', 'download', () => downloadFile(att)), menuItem('分享到其他 App', 'share', () => shareFile(att))]);
+  } }, icon('share'));
+}
+// 分享到其他 App：原生 App 開系統分享選單；瀏覽器用系統的分享功能；不能分享檔案的瀏覽器改成下載
 async function shareFile(att) {
-  if (NATIVE) return nativeShareFile(att.url, att.name);
-  const url = new URL(att.url, location.href).href;
+  if (NATIVE && await nativeShareFile(att.url, att.name)) return;
+  const name = att.name || att.url.split('/').pop();
+  const can = (files) => { try { return !!navigator.canShare?.({ files }); } catch { return false; } };
+  if (!can([new File(['x'], name, { type: att.mime || 'image/png' })])) {
+    downloadFile(att, true);
+    return toast('這個瀏覽器不能直接分享檔案，已改成下載，再從下載的檔案分享', 5000);
+  }
+  let tip = null;
+  const slow = setTimeout(() => { tip = toast('準備檔案中…', 600000); }, 400);
+  let file;
   try {
-    if (navigator.canShare) {
-      const blob = await (await fetch(url)).blob();
-      const file = new File([blob], att.name || url.split('/').pop(), { type: blob.type });
-      if (navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] });
-    }
-    if (navigator.share) return await navigator.share({ url });
-    await navigator.clipboard.writeText(url); toast('已複製連結');
-  } catch (e) { if (e?.name !== 'AbortError') toast('無法分享'); }
+    const res = await fetch(att.url);
+    if (!res.ok) throw new Error();
+    const blob = await res.blob();
+    file = new File([blob], name, { type: blob.type });
+  } catch { return toast('無法分享'); }
+  finally { clearTimeout(slow); tip?.remove(); }
+  const go = () => navigator.share({ files: [file] });
+  try { await go(); } catch (e) {
+    if (e?.name === 'AbortError') return;
+    if (e?.name !== 'NotAllowedError') return toast('無法分享');
+    // 大檔案準備太久，瀏覽器會要求使用者再按一次才肯開分享選單
+    modal('檔案準備好了', h('p', {}, '按「分享」選擇要傳到哪個 App。'), [{ label: '取消' },
+      { label: '分享', primary: true, onClick: () => go().catch((er) => { if (er?.name !== 'AbortError') toast('無法分享'); }) }]);
+    $$('.overlay').pop().style.zIndex = 160; // 要蓋在看大圖的畫面（150）上面
+  }
 }
 
 // ── 通知

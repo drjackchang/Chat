@@ -615,3 +615,9 @@ html[data-theme="dark"] .late { color: #ff8a8f; }
   .rail-btn em { display: none; }
 }
 @media (max-width: 760px) { .rail > .rail-circle.add { display: none; } }
+
+/* 聊天影片右上角：下載、分享到其他 App（觸控螢幕） */
+.bubble.media { position: relative; }
+.vid-more { position: absolute; top: 8px; right: 8px; width: 38px; height: 38px; border-radius: 50%; display: none; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; }
+.vid-more .icon, .vid-more .icon svg { width: 19px; height: 19px; }
+@media (pointer: coarse) { .vid-more { display: grid; } }

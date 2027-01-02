@@ -398,6 +398,8 @@ const EN = {
   '載入中…': 'Loading…', '已儲存': 'Saved', '已更新': 'Updated', '邀請': 'Invite', '變更': 'Change', '改名': 'Rename',
   '名稱': 'Name', '類型': 'Type', '顏色': 'Color', '說明': 'Details', '狀態': 'Status', '備註': 'Notes', '全部': 'All', '未讀': 'Unread',
   '我': 'Me', '你': 'You', '（你）': ' (you)', '使用者': 'User', '管理員': 'Admin', '系統': 'System', '其他': 'Other',
+  '無法分享': 'Couldn’t share', '分享到其他 App': 'Share to another app', '下載或分享': 'Download or share', '準備檔案中…': 'Preparing the file…', '檔案還在準備，請稍候…': 'Still preparing the file, please wait…', '開始下載': 'Download started',
+  '檔案準備好了': 'The file is ready', '按「分享」選擇要傳到哪個 App。': 'Tap Share to choose an app.', '這個瀏覽器不能直接分享檔案，已改成下載，再從下載的檔案分享': 'This browser can’t share files directly, so the file was downloaded instead. Share it from your downloads.',
   '下載中…': 'Downloading…', '下載失敗': 'Download failed', '網址無效': 'Invalid link', '無法暫存檔案': 'Couldn’t save the file', '無法顯示分享選單': 'Couldn’t open the share sheet',
   '複製': 'Copy', '已複製': 'Copied', '下載': 'Download', '貼圖': 'Sticker', '訊息': 'Messages', '群組': 'Groups',
   // 介面風格、配色

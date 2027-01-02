@@ -84,24 +84,31 @@ if (NATIVE) {
   }, true);
 }
 
-let fileBusy = false;
 const fileUrl = (href) => new URL(href, location.href).href;
 const fileName = (url, name) => name || decodeURIComponent(url.split('/').pop().split('?')[0]);
-/** 原生 App 的檔案外掛（LianFiles）：busy 期間不重複開 */
-async function withFiles(fn) {
+/** 原生 App 的檔案外掛（LianFiles）。同一個檔案的同一個動作進行中就提示稍候，不重複開；
+ *  分享選單有時不會回報結束，所以不能一直鎖著（以前會讓之後的下載、分享全部沒反應）：過了時限，或從別的 App 回來就能再按 */
+const fileOps = new Map(); // 「動作 網址」→ { until }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') for (const k of fileOps.keys()) if (k.startsWith('share ')) fileOps.delete(k);
+});
+async function withFiles(action, url, fn) {
   const F = nativePlugin('LianFiles');
   if (!F) return false;
-  if (fileBusy) return true;
-  fileBusy = true;
-  const slow = setTimeout(() => toast('下載中…'), 400);
-  try { await fn(F); } catch (err) { toast(err?.message || '下載失敗'); }
-  finally { clearTimeout(slow); fileBusy = false; }
+  const key = `${action} ${url}`;
+  if (fileOps.get(key)?.until > Date.now()) { toast('檔案還在準備，請稍候…'); return true; }
+  const op = { until: Date.now() + (action === 'share' ? 12000 : 60000) };
+  fileOps.set(key, op);
+  let tip = null;
+  const slow = setTimeout(() => { tip = toast(action === 'share' ? '準備檔案中…' : '下載中…', 12000); }, 400);
+  try { await fn(F); } catch (err) { toast(err?.message || (action === 'share' ? '無法分享' : '下載失敗')); }
+  finally { clearTimeout(slow); tip?.remove(); if (fileOps.get(key) === op) fileOps.delete(key); }
   return true;
 }
 /** 下載到手機：Android 存到相簿／下載資料夾，iOS 照片影片存到「照片」；做不到時改開分享選單 */
 async function nativeDownload(href, name) {
   const url = fileUrl(href), n = fileName(url, name);
-  const done = await withFiles(async (F) => {
+  const done = await withFiles('save', url, async (F) => {
     if (F.save) {
       try {
         const r = await F.save({ url, name: n });
@@ -118,10 +125,10 @@ async function nativeDownload(href, name) {
   if (B) B.open({ url, presentationStyle: 'popover' }).catch(() => {});
   else window.open(url, '_blank');
 }
-/** 分享（傳給其他 App） */
+/** 分享（傳給其他 App）；舊版 App 沒有檔案外掛時回傳 false */
 async function nativeShareFile(href, name) {
   const url = fileUrl(href), n = fileName(url, name);
-  return withFiles((F) => F.share({ url, name: n }));
+  return withFiles('share', url, (F) => F.share({ url, name: n }));
 }
 
 /** App 圖示上的未讀數 */
