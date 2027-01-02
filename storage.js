@@ -6,7 +6,8 @@
  *   - 算在「上傳的人」頭上，別人轉傳同一個檔案不會重複算。
  *   - 滿了才清，清到放得下為止。順序：沒有人在用的 → 檔案 → 影片、照片、語音；同一類從最早的開始。
  *   - 不會自動清掉：相簿裡的、貼圖、頭像、待處理檢舉的證據、活動封存檔、剛上傳還沒送出的。
- *   - 活動封存檔由系統產生，也不算在 1GB 裡。
+ *   - 活動封存檔由系統產生，也不算在空間裡。
+ *   - UNLIMITED_USERS 裡的帳號不限容量，不提醒也不清；但硬碟快滿時一樣不收。
  *   - 清掉的檔案，訊息還在，附件標成 expired（畫面顯示「檔案已過期」）。
  */
 const fs = require('fs');
@@ -21,7 +22,10 @@ const KINDS = ['image', 'video', 'file', 'audio', 'album', 'archive'];
 
 module.exports = function createStorage({ db, q, now, fail, route, UPLOAD_DIR, UPLOAD_RE, isMember, memberIds, requireMember,
   sendToUser, broadcastChat, pushToUser, isEn, unreadTotal, getMsg, SERVER_NAME }) {
-  const QUOTA = (Number(process.env.USER_QUOTA_MB) || 1024) * 1048576;
+  const QUOTA = (Number(process.env.USER_QUOTA_MB) || 5120) * 1048576;
+  // 不限容量的帳號 ID，逗號分隔
+  const UNLIMITED = new Set((process.env.UNLIMITED_USERS ?? 'emtpjack').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const limitOf = (uid) => UNLIMITED.has(q('SELECT username AS n FROM users WHERE id = ?').get(uid)?.n.toLowerCase()) ? Infinity : QUOTA;
   // 整台 NAS 至少保留這麼多空間，低於就不再收檔案（0 也可以，代表不保留）
   const MIN_FREE = (process.env.MIN_FREE_GB === undefined ? 20 : Number(process.env.MIN_FREE_GB) || 0) * 1024 ** 3;
 
@@ -103,14 +107,15 @@ module.exports = function createStorage({ db, q, now, fail, route, UPLOAD_DIR, U
   function check(uid, size) {
     const st = fs.statfsSync(UPLOAD_DIR);
     if (st.bavail * st.bsize < size + MIN_FREE) fail(507, '伺服器空間不足');
-    if (size > QUOTA) fail(413, `檔案超過每人 ${gb(QUOTA)} 的空間上限`);
-    if (usedBy(uid) + size <= QUOTA) return;
-    if (filesOf(uid).reduce((n, f) => n + (f.fixed && f.kind !== 'archive' ? f.size : 0), 0) + size > QUOTA) fail(507, FULL);
+    const limit = limitOf(uid);
+    if (size > limit) fail(413, `檔案超過每人 ${gb(QUOTA)} 的空間上限`);
+    if (usedBy(uid) + size <= limit) return;
+    if (filesOf(uid).reduce((n, f) => n + (f.fixed && f.kind !== 'archive' ? f.size : 0), 0) + size > limit) fail(507, FULL);
   }
   /** 上傳完成：登記，超過上限就清掉最早的。還是放不下（同時傳很多個）就不收這一個 */
   function add(uid, url, size) {
     q('INSERT INTO uploads (url, user_id, size, created_at) VALUES (?, ?, ?, ?)').run(url, uid, size, now());
-    let over = usedBy(uid) - QUOTA;
+    let over = usedBy(uid) - limitOf(uid);
     if (over > 0) {
       const rank = (f) => f.kind === 'unused' ? 0 : f.kind === 'file' ? 1 : 2;
       const pool = filesOf(uid).filter((f) => !f.fixed).sort((a, b) => rank(a) - rank(b) || a.at - b.at);
@@ -153,12 +158,12 @@ module.exports = function createStorage({ db, q, now, fail, route, UPLOAD_DIR, U
   }
   /** 用到 80%、95% 各提醒一次；清出空間後再滿會重新提醒 */
   function warn(uid) {
-    const used = usedBy(uid), level = used >= QUOTA * 0.95 ? 2 : used >= QUOTA * 0.8 ? 1 : 0;
+    const used = usedBy(uid), limit = limitOf(uid), level = used >= limit * 0.95 ? 2 : used >= limit * 0.8 ? 1 : 0;
     const before = q('SELECT storage_warn AS n FROM users WHERE id = ?').get(uid)?.n || 0;
     if (level === before) return;
     q('UPDATE users SET storage_warn = ? WHERE id = ?').run(level, uid);
     if (level < before) return;
-    const p = Math.min(100, Math.floor(used / QUOTA * 100));
+    const p = Math.min(100, Math.floor(used / limit * 100));
     sendToUser(uid, { type: 'storage', percent: p });
     tell(uid, `你的空間已用了 ${p}%。滿了會從最早的檔案開始清掉，需要的請先到設定打包下載`, `You’ve used ${p}% of your storage. When it’s full, your oldest files are removed. Download what you need in Settings first.`);
   }
@@ -173,7 +178,8 @@ module.exports = function createStorage({ db, q, now, fail, route, UPLOAD_DIR, U
       const g = groups[f.kind] ||= { count: 0, bytes: 0 };
       g.count++; g.bytes += f.size;
     }
-    return { used: usedBy(user.id), limit: QUOTA, groups };
+    const limit = limitOf(user.id);
+    return { used: usedBy(user.id), limit: limit === Infinity ? null : limit, groups }; // null 代表不限容量
   });
 
   // ───────────── 一鍵打包 ─────────────

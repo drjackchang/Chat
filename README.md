@@ -60,7 +60,8 @@ docker compose up -d --build
 | `SERVER_NAME` | Lian | 顯示的伺服器名稱 |
 | `OPERATOR_NAME` | 同 `SERVER_NAME` | 營運者名稱，會顯示在隱私權政策和服務條款 |
 | `CONTACT_EMAIL` | （空） | 聯絡信箱，會顯示在設定頁和法律頁面。**上架時必填** |
-| `USER_QUOTA_MB` | 1024 | 每人的檔案空間（MB）。滿了會從最早的檔案開始自動清掉，相簿、貼圖、活動封存檔除外 |
+| `USER_QUOTA_MB` | 5120 | 每人的檔案空間（MB）。滿了會從最早的檔案開始自動清掉，相簿、貼圖、活動封存檔除外 |
+| `UNLIMITED_USERS` | emtpjack | 不限容量的帳號 ID，逗號分隔。硬碟剩餘空間低於 `MIN_FREE_GB` 時一樣不能上傳 |
 | `MIN_FREE_GB` | 20 | 硬碟剩餘空間低於這個數字（GB）就不再接受上傳 |
 | `MAX_REGISTER_PER_HOUR` | 20 | 同一個網路每小時最多註冊幾個帳號 |
 | `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |

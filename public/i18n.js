@@ -26,7 +26,7 @@ const EN = {
   '影片': 'Videos',
   '儲存空間': 'Storage',
   '已使用 {0}': '{0} used',
-  '共 {0}': 'of {0}',
+  '共 {0}': 'of {0}', '不限容量': 'Unlimited', '你的帳號沒有容量上限，檔案不會自動清掉。': 'Your account has no storage limit. Your files are never removed automatically.',
   '{0} 個・{1}': '{0} · {1}',
   '滿了會自動清掉：先從最早的檔案開始，再來是影片、照片和語音。相簿、貼圖和活動封存檔會保留。': 'When full, your oldest files are removed first, then videos, photos and voice messages. Albums, stickers and event archives are kept.',
   '相簿（不會清掉）': 'Albums (kept)',

@@ -83,7 +83,7 @@ Play 版和直接傳 APK 的版本簽章不同。已經裝 APK 的人要先移�
 > 人脈：用圈子整理朋友，記下只有你看得到的備註。
 > 安全：封鎖、檢舉、解鎖密碼和指紋解鎖。
 >
-> 每人有 1GB 檔案空間。滿了會從最早的檔案開始自動刪除，相簿和貼圖會保留。
+> 每人有 5GB 檔案空間。滿了會從最早的檔案開始自動刪除，相簿和貼圖會保留。
 >
 > 訊息傳輸有加密，但不是端對端加密，伺服器管理者在技術上可以存取。
 
@@ -98,7 +98,7 @@ Play 版和直接傳 APK 的版本簽章不同。已經裝 APK 的人要先移�
 > People: organize friends into circles and keep private notes.
 > Safety: block, report, passcode and fingerprint lock.
 >
-> Each person has 1 GB of file storage. When it is full, the oldest files are deleted automatically. Albums and stickers are kept.
+> Each person has 5 GB of file storage. When it is full, the oldest files are deleted automatically. Albums and stickers are kept.
 >
 > Messages are encrypted in transit but not end-to-end encrypted. The server administrator can technically access them.
 

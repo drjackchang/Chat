@@ -20,9 +20,9 @@ function storageSettingsCard() {
       const d = await api('GET', '/api/storage');
       const row = (k, label) => d.groups[k] ? h('div', { class: 'st-row' }, h('span', {}, label), h('em', {}, `${d.groups[k].count} 個・${stSize(d.groups[k].bytes)}`)) : null;
       body.replaceChildren(
-        h('div', { class: 'st-top' }, h('b', {}, `已使用 ${stSize(d.used)}`), h('span', { class: 'muted' }, `共 ${stSize(d.limit)}`)),
-        storageBar(d.used, d.limit),
-        h('p', { class: 'muted st-note' }, '滿了會自動清掉：先從最早的檔案開始，再來是影片、照片和語音。相簿、貼圖和活動封存檔會保留。'),
+        h('div', { class: 'st-top' }, h('b', {}, `已使用 ${stSize(d.used)}`), h('span', { class: 'muted' }, d.limit ? `共 ${stSize(d.limit)}` : '不限容量')),
+        d.limit ? storageBar(d.used, d.limit) : '',
+        h('p', { class: 'muted st-note' }, !d.limit ? '你的帳號沒有容量上限，檔案不會自動清掉。' : '滿了會自動清掉：先從最早的檔案開始，再來是影片、照片和語音。相簿、貼圖和活動封存檔會保留。'),
         h('div', { class: 'st-rows' }, row('file', '檔案'), row('image', '照片'), row('video', '影片'), row('audio', '語音'), row('album', '相簿（不會清掉）'), row('sticker', '貼圖與頭像（不會清掉）'), row('archive', '活動封存（不算在空間裡）')),
         h('button', { class: 'btn st-pack', onclick: () => packModal({}, '打包我的檔案') }, icon('download'), h('span', {}, '打包下載')));
     } catch (e) { body.replaceChildren(h('div', { class: 'muted' }, e.message)); }
