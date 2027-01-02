@@ -677,6 +677,7 @@ function renderSettings() {
         h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', {}, '字體大小'), seg('font', [['s', '小'], ['m', '中'], ['l', '大']]))),
       h('div', { class: 'card' }, h('h4', {}, '聊天'),
         toggle('enterSend', '按 Enter 送出', '關閉後使用 Ctrl/⌘ + Enter 送出')),
+      storageSettingsCard(),
       ...safetySettingsCards(),
       h('div', { class: 'card' }, h('h4', {}, '帳號'),
         h('div', { class: 'btn-row' },
@@ -1104,6 +1105,7 @@ function msgEl(m, prev, chat) {
   if (m.removed) bubble = h('div', { class: 'bubble deleted' }, '此訊息已被管理員移除');
   else if (m.deleted) bubble = h('div', { class: 'bubble deleted' }, mine ? '你已收回訊息' : '對方已收回訊息');
   else if (!mine && chat.type === 'group' && isBlocked(m.senderId) && !S.revealed?.has(m.id)) bubble = h('div', { class: 'bubble deleted blocked', title: '點一下顯示', onclick: () => { (S.revealed ||= new Set()).add(m.id); renderMessages(); } }, '已封鎖使用者的訊息・點一下顯示');
+  else if (isExpired(m)) bubble = expiredBubble(m);
   else if (m.type === 'location') bubble = locationBubble(m);
   else if (m.type === 'call') bubble = callBubble(m, chat);
   else if (m.type === 'sticker' && m.attachment) bubble = h('div', { class: 'bubble sticker custom' },
@@ -1226,13 +1228,13 @@ function messageMenu(m, x, y) {
     menuItem('回覆', 'reply', () => setReply(m)),
     m.type === 'location' ? menuItem('複製位置', 'copy', () => copyLocation(m)) : null,
     m.type === 'text' ? menuItem('複製', 'copy', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'))) : null,
-    m.type !== 'call' ? menuItem('轉傳', 'forward', () => forwardModal(m)) : null,
+    m.type !== 'call' && !isExpired(m) ? menuItem('轉傳', 'forward', () => forwardModal(m)) : null,
     chat.type !== 'note' ? menuItem(pinned ? '取消置頂' : '置頂訊息', 'pin', () => patchChat(chat.id, { pinnedMessageId: pinned ? null : m.id })) : null,
     m.type !== 'call' ? menuItem('加標籤', 'hash', () => tagEditor(m)) : null,
     m.type === 'sticker' && m.attachment && !hasSticker(m.attachment.url) ? menuItem('加入我的貼圖', 'plus', () => addStickerFromUrl(m.attachment)) : null,
-    m.type === 'image' || m.type === 'video' ? menuItem('存到相簿', 'album', () => saveMessageToAlbum(m)) : null,
-    m.type === 'image' ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
-    m.attachment ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
+    (m.type === 'image' || m.type === 'video') && !isExpired(m) ? menuItem('存到相簿', 'album', () => saveMessageToAlbum(m)) : null,
+    m.type === 'image' && !isExpired(m) ? menuItem('做成貼圖', 'image', () => stickerFromMessage(m.attachment)) : null,
+    m.attachment && !isExpired(m) ? menuItem('下載', 'download', () => { const l = h('a', { href: m.attachment.url, download: m.attachment.name }); document.body.append(l); l.click(); l.remove(); }) : null,
     mine && m.type === 'text' ? menuItem('編輯', 'edit', () => startEdit(m)) : null,
     mine ? menuItem('收回', 'trash', async () => { if (await confirmBox('要收回這則訊息嗎？所有人都將看不到內容。')) wsSend({ type: 'unsend', messageId: m.id }); }, true) : null,
     !mine && m.senderId && chat.type !== 'note' ? menuItem('檢舉', 'flag', () => reportModal({ messageId: m.id, userId: m.senderId }), true) : null,
@@ -1630,6 +1632,7 @@ async function renderInfo() {
     chat.type !== 'note' ? h('div', { class: 'section-title' }, '標籤') : null, chat.type !== 'note' ? chatTagsSection(chat) : null,
     h('div', { class: 'section-title' }, '照片・影片'), media,
     h('div', { class: 'section-title' }, '檔案・語音'), files,
+    h('button', { class: 'btn st-pack', onclick: () => packModal({ chatId: chat.id }, '打包聊天室的檔案') }, icon('download'), h('span', {}, '打包下載照片、影片、檔案')),
     chat.type === 'group' ? h('div', { style: { marginTop: '20px' } }, h('button', { class: 'btn danger', style: { width: '100%' }, onclick: async () => {
       if (!(await confirmBox(chat.event?.bill.mine ? `你的分帳還沒結清。確定要退出「${chat.name}」嗎？` : `確定要退出「${chat.name}」嗎？`))) return;
       try { await api('DELETE', `/api/chats/${chat.id}/members/me`); } catch (e) { toast(e.message); }
@@ -2041,6 +2044,7 @@ async function onEvent(ev) {
       toast(ev.message || '訊息無法傳送');
       break;
     }
+    case 'storage': onStorageEvent(ev); break;
     case 'albums': refreshAlbumViews(ev.chatId, ev.albumId); break;
     case 'friends': {
       loadFriends().then(refreshPeopleViews).catch(() => {});

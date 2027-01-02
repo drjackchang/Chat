@@ -211,7 +211,9 @@ npx cap open android      # 打開 Android Studio
 
 ## A5. 上架 Google Play
 
-1. Android Studio 選 **Build → Generate Signed App Bundle or APK → Android App Bundle**，建立一把上傳金鑰（keystore）。**keystore 和密碼請好好保存，弄丟就不能更新 App。**
+完整步驟、要填的表單和商店文字見 [docs/PLAY-STORE.md](../docs/PLAY-STORE.md)。
+
+1. 建立上傳金鑰和 `android/keystore.properties`，再用 `gradlew.bat bundleRelease` 打包。**金鑰和密碼請好好備份。**
 2. 到 [Google Play Console](https://play.google.com/console) 建立 App，上傳 `.aab`，先用「內部測試」給自己和家人。
 3. 隱私權政策網址、資料安全表單、審查用測試帳號，填法和 iOS 一樣（見上面第七節）。
 4. 每次送新版本前，把 `android/app/build.gradle` 的 `versionCode` 加一（`versionName` 可以改成例如 1.0.1）。

@@ -11,7 +11,7 @@
 <main>
   <div class="top"><img src="/icon-192.png" alt=""><b data-k="name">Lian</b><a href="/privacy.html" lang="zh-Hant">繁體中文</a><a href="/">Back to app →</a></div>
   <h1>Privacy Policy</h1>
-  <div class="meta">Last updated: January 1, 2027 · Operator: <span data-k="operator">Lian</span></div>
+  <div class="meta">Last updated: January 2, 2027 · Operator: <span data-k="operator">Lian</span></div>
 
   <section>
     <h2>1. A self-hosted messaging service</h2>
@@ -24,14 +24,14 @@
       <li><b>Account data</b>: your ID, display name, profile photo and status message. Passwords are stored as salted hashes (scrypt); no one can see your original password.</li>
       <li><b>Content you send</b>: text messages, stickers, photos, videos, voice messages, files, reactions and read status.</li>
       <li><b>Contact data</b>: your friends list, the circles you create, and the nicknames, companies, notes and tags you write for your contacts. Only you can see these.</li>
-      <li><b>Push subscriptions</b>: when you turn on notifications, the push endpoint and encryption keys provided by your browser or operating system.</li>
+      <li><b>Push subscriptions</b>: when you turn on notifications, the push endpoint and encryption keys provided by your browser or operating system, or the push token of the iPhone or Android app.</li>
       <li><b>Last seen</b>: the time you were last online, used to show “Online / Active 5 min ago”.</li>
       <li><b>Location</b>: only when you tap “Share location”, your current location is sent once as a message to that chat. The app never tracks your location in the background.</li>
       <li><b>Calls</b>: voice and video calls are encrypted and sent directly between devices (WebRTC). The server never records audio or video; it only logs the call time and whether it was answered. On restricted networks, a call may be relayed in encrypted form through a relay server set up by the operator (for example Cloudflare).</li>
       <li><b>Photo stickers</b>: automatic background removal runs on your own device, so your photo is not uploaded for it.</li>
       <li><b>Reports</b>: when you report someone or are reported, the reported message and a snapshot of the surrounding conversation are kept for the admin to review.</li>
     </ul>
-    <p class="note">The server software does not log your IP address. If the operator uses a reverse proxy such as Cloudflare or Synology, those services may keep connection logs under their own policies.</p>
+    <p class="note">To stop password guessing and mass sign-ups, your IP address is held in memory for up to 1 hour when you log in or register. It is never written to the database. Apart from that, the server software does not log your IP address. If the operator uses a reverse proxy such as Cloudflare or Synology, those services may keep connection logs under their own policies.</p>
   </section>
 
   <section>
@@ -47,21 +47,23 @@
     <h2>4. Encryption and security</h2>
     <ul>
       <li>Connections are encrypted with HTTPS / WSS.</li>
-      <li>Notification content is encrypted with Web Push before being handed to Apple, Google or Mozilla push services, which cannot read it. You can also turn off “Show message content” so notifications only say “You have a new message”.</li>
+      <li>In a browser, notification content is encrypted with Web Push before being handed to Apple, Google or Mozilla push services, which cannot read it.</li>
+      <li>Notifications for the iPhone app are delivered by Apple (APNs), and for the Android app by Google (Firebase Cloud Messaging). They are encrypted in transit, but names and message previews in notifications pass through these services. You can turn off “Show message content” so notifications only say “You have a new message”.</li>
       <li>Messages are <b>not</b> end-to-end encrypted. They are stored on the operator’s server, and the server administrator can technically access them. Please don’t send anything you wouldn’t want the operator to see.</li>
     </ul>
   </section>
 
   <section>
     <h2>5. Sharing with third parties</h2>
-    <p>Apart from the push services and call relay mentioned above, and where required by law, we never share your data with any third party.</p>
+    <p>Apart from the push services and call relay mentioned above, and where required by law, we never share your data with any third party. The Android app uses Google’s Firebase Cloud Messaging to receive notifications, and Google creates an identifier for the app on that device.</p>
   </section>
 
   <section>
     <h2>6. Retention and deleting your account</h2>
     <ul>
-      <li>Your data is kept until you delete your account.</li>
-      <li>You can permanently delete your account at any time in Settings → Delete account. The following is deleted immediately: your profile, profile photo, all messages and files you sent, friends list, circles, contact notes, push subscriptions and login sessions.</li>
+      <li>Your data is kept until you delete your account, but uploaded files have a storage limit.</li>
+      <li>Each person has a fixed amount of file storage (currently 1 GB; see Settings → Storage). You are warned when it is nearly full. Once full, the files you uploaded earliest are deleted automatically, and no one who received them can open them. Albums, stickers and event archives are not deleted automatically.</li>
+      <li>You can permanently delete your account at any time in Settings → Delete account, or without installing the app on the <a href="/delete-account.html">account deletion page</a>. The following is deleted immediately: your profile, profile photo, all messages and files you sent, friends list, circles, contact notes, push subscriptions and login sessions.</li>
       <li>Messages other people sent to you belong to them and stay in their chat history.</li>
       <li>30 days after an event ends or a project is finished (7 days after an event is canceled), its messages and files are packed into an archive saved to the host’s My Notes, then deleted for all members. The archive belongs to the host, so its content stays even if a member later deletes their account. Expense splitting only keeps records and never handles payments; when someone leaves or deletes their account, the shared records stay until the event is archived.</li>
       <li>Evidence snapshots tied to a report are kept until the report is handled, to protect other users.</li>

@@ -4,3 +4,6 @@ data/
 *.log
 *.p8
 scripts/nas.local.json
+*.jks
+*.keystore
+keystore.properties

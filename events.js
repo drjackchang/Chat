@@ -28,7 +28,7 @@ const money = (n, cur) => { const [sym, d] = CURRENCIES[cur] || CURRENCIES.TWD; 
 
 module.exports = function createEvents(ctx) {
   const { db, q, now, fail, route, getUser, isMember, requireMember, memberIds, areFriends, blockedEither, chatSummary,
-    sendToUser, broadcastChat, pushChatToMembers, postMessage, getMsg, pushToUser, isEn, unreadTotal, unlinkUploads,
+    sendToUser, broadcastChat, pushChatToMembers, postMessage, getMsg, pushToUser, isEn, unreadTotal, unlinkUploads, storage,
     filterText, clip, UPLOAD_DIR, SERVER_NAME } = ctx;
 
   db.exec(`
@@ -1050,6 +1050,7 @@ h1{font-size:1.6em;margin:0 0 6px}h2{font-size:1.1em;margin:32px 0 10px}.info{ba
     try {
       mid = Number(q(`INSERT INTO messages (chat_id, sender_id, type, text, attachment, created_at) VALUES (?, ?, 'file', '', ?, ?)`).run(note, e.host_id, JSON.stringify(att), now()).lastInsertRowid);
       q('UPDATE chat_members SET last_read_id = ? WHERE chat_id = ? AND user_id = ?').run(mid, note, e.host_id);
+      storage.addArchive(e.host_id, att.url, att.size);
       q('UPDATE circles SET chat_id = NULL WHERE chat_id = ?').run(chatId);
       q('DELETE FROM chats WHERE id = ?').run(chatId);
       db.exec('COMMIT');

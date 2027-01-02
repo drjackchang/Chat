@@ -60,6 +60,9 @@ docker compose up -d --build
 | `SERVER_NAME` | Lian | 顯示的伺服器名稱 |
 | `OPERATOR_NAME` | 同 `SERVER_NAME` | 營運者名稱，會顯示在隱私權政策和服務條款 |
 | `CONTACT_EMAIL` | （空） | 聯絡信箱，會顯示在設定頁和法律頁面。**上架時必填** |
+| `USER_QUOTA_MB` | 1024 | 每人的檔案空間（MB）。滿了會從最早的檔案開始自動清掉，相簿、貼圖、活動封存檔除外 |
+| `MIN_FREE_GB` | 20 | 硬碟剩餘空間低於這個數字（GB）就不再接受上傳 |
+| `MAX_REGISTER_PER_HOUR` | 20 | 同一個網路每小時最多註冊幾個帳號 |
 | `VAPID_SUBJECT` | mailto:admin@example.com | 推播的聯絡方式，**請改成你的 Email**（Apple 會檢查） |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 自動產生 | 推播金鑰。沒有設定時，第一次啟動會自動產生並存成 `data/vapid.json`。**請和資料一起備份**，金鑰換掉後所有裝置都要重新開啟推播 |
 | `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_BUNDLE_ID` / `APNS_KEY_FILE` | （空） | iOS App 的 Apple 推播設定，`APNS_KEY_FILE` 指向 `.p8` 金鑰檔（也可以用 `APNS_KEY` 直接放金鑰內容）。設定方式見 [mobile/README.md](mobile/README.md) |

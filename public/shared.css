@@ -569,3 +569,20 @@ html[data-theme="dark"] .late { color: #ff8a8f; }
 .ev-split .input { flex: none; width: 120px; text-align: right; }
 .ev-scan { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-bottom: 12px; }
 .ev-scan .icon { width: 18px; height: 18px; }
+
+/* ── 儲存空間與打包下載 */
+.st-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.st-bar { height: 8px; border-radius: 99px; background: color-mix(in srgb, currentColor 12%, transparent); overflow: hidden; margin: 8px 0 10px; }
+.st-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.st-bar.near i { background: #e0902a; }
+.st-bar.full i { background: var(--danger); }
+.st-note { font-size: .84em; line-height: 1.6; margin: 0 0 8px; }
+.st-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: .9em; }
+.st-row em, .st-check em { font-style: normal; color: var(--muted); white-space: nowrap; }
+.btn.st-pack { width: 100%; margin-top: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn.st-pack svg { width: 18px; height: 18px; flex: none; }
+.st-check { align-items: center; font-size: .95em; color: inherit; margin: 10px 0; }
+.st-check input { margin-top: 0; }
+.st-check span { flex: 1; }
+.st-sum { font-weight: 600; margin: 14px 0 0; }
+.file-card.gone { opacity: .62; cursor: default; }

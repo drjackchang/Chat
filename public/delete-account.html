@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>刪除 Lian 帳號 · Delete your Lian account</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/legal.css?v=2">
+</head>
+<body>
+<main>
+  <div class="top"><img src="/icon-192.png" alt=""><b data-k="name">Lian</b><button type="button" id="lang">English</button></div>
+  <div lang="zh-Hant">
+    <h1>刪除 Lian 帳號</h1>
+    <div class="meta">App：Lian · 營運者：<span data-k="operator">Lian</span></div>
+    <section>
+      <h2>會刪除什麼</h2>
+      <ul>
+        <li>立即刪除：個人資料、頭像、你傳送的所有訊息和檔案、貼圖、好友名單、圈子、聯絡人筆記、推播設定和登入紀錄。你也會退出所有群組。</li>
+        <li>會保留：其他人傳的訊息、已經封存給主揪的活動紀錄、活動結束前其他人的分帳紀錄、別人轉傳過的檔案，以及與違規檢舉有關的證據（保留到處理完畢）。</li>
+      </ul>
+      <p><b>刪除後無法復原。</b>需要的檔案，請先到 App 的「設定 → 儲存空間」打包下載。</p>
+    </section>
+  </div>
+  <div lang="en" hidden>
+    <h1>Delete your Lian account</h1>
+    <div class="meta">App: Lian · Operator: <span data-k="operator">Lian</span></div>
+    <section>
+      <h2>What is deleted</h2>
+      <ul>
+        <li>Deleted immediately: your profile, profile photo, all messages and files you sent, stickers, friends list, circles, contact notes, push settings and login sessions. You also leave all groups.</li>
+        <li>Kept: messages other people sent, event records already archived to a host, shared expense records until the event is archived, files that others forwarded, and evidence tied to a report until it is handled.</li>
+      </ul>
+      <p><b>This can’t be undone.</b> Download anything you need first in the app under Settings → Storage.</p>
+    </section>
+  </div>
+  <section>
+    <form id="form">
+      <label><span data-zh="ID" data-en="ID">ID</span><input name="username" autocomplete="username" autocapitalize="none" required></label>
+      <label><span data-zh="密碼" data-en="Password">密碼</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <label class="check"><input name="sure" type="checkbox" required><span data-zh="我了解刪除後無法復原" data-en="I understand this can’t be undone">我了解刪除後無法復原</span></label>
+      <button class="danger" data-zh="永久刪除帳號" data-en="Delete my account">永久刪除帳號</button>
+      <p id="msg" role="status"></p>
+    </form>
+    <p class="note"><span data-zh="忘記密碼，或想請我們代為刪除：" data-en="Forgot your password, or want us to delete it for you:">忘記密碼，或想請我們代為刪除：</span><a data-k="contact" href="#">admin</a></p>
+  </section>
+</main>
+<script src="/legal.js"></script>
+<script src="/delete-account.js"></script>
+</body>
+</html>

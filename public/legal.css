@@ -17,3 +17,15 @@ ul { padding-left: 1.2em; }
 li { margin: 4px 0; }
 a { color: var(--accent); }
 .note { color: var(--muted); font-size: .9em; }
+[hidden] { display: none; }
+.top button { margin-left: auto; background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+form { max-width: 380px; margin-top: 14px; }
+form label { display: block; margin-bottom: 14px; }
+form label > span { display: block; font-size: .9em; color: var(--muted); }
+form input:not([type=checkbox]) { width: 100%; padding: 11px 13px; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+form .check { display: flex; align-items: center; gap: 10px; }
+form .check > span { color: inherit; }
+form .check input { width: 18px; height: 18px; }
+button.danger { width: 100%; padding: 12px; font: inherit; font-weight: 700; color: #fff; background: #c93636; border: 0; border-radius: 10px; cursor: pointer; }
+button.danger:disabled { opacity: .5; }
+#msg { font-weight: 600; min-height: 1.75em; }

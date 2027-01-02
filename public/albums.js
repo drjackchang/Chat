@@ -108,6 +108,7 @@ async function openAlbum(id) {
     iconBtn('more', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       showMenu(r.left - 150, r.bottom + 4, [
+        menuItem('整本打包下載', 'download', () => packModal({ albumId: album.id })),
         menuItem('重新命名', 'edit', () => renameAlbum(album)),
         S.chats.has(album.chatId) ? menuItem('打開聊天室', 'chat', () => { close(); openChat(album.chatId); }) : null,
         album.createdBy === S.me.id || S.me.role === 'admin' ? menuItem('刪除相簿', 'trash', () => deleteAlbum(album, close), true) : null,

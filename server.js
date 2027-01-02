@@ -14,6 +14,7 @@ const apns = require('./apns');
 const fcm = require('./fcm');
 const linkPreview = require('./linkpreview');
 const createEvents = require('./events');
+const createStorage = require('./storage');
 
 // ───────────────────────── 設定 ─────────────────────────
 const PORT = Number(process.env.PORT) || 3000;
@@ -22,6 +23,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 const MAX_VIDEO = Math.max(MAX_UPLOAD, (Number(process.env.MAX_VIDEO_MB) || 500) * 1024 * 1024); // 相簿影片（分段上傳）
+const MAX_REGISTER = Number(process.env.MAX_REGISTER_PER_HOUR) || 20; // 同一個網路每小時最多註冊幾個帳號
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== 'false';
 const INVITE_CODE = process.env.INVITE_CODE || '';
 const SERVER_NAME = process.env.SERVER_NAME || 'Lian';
@@ -590,7 +592,7 @@ route('GET', '/api/config', () => ({
   version: getAppVersion(),
 }), { auth: false });
 
-route('POST', '/api/register', ({ body }) => {
+route('POST', '/api/register', ({ req, body }) => {
   if (!cfg.allowRegister()) fail(403, '此伺服器已關閉註冊');
   const invite = cfg.inviteCode();
   if (invite && String(body.inviteCode || '').trim() !== invite) fail(403, '邀請碼錯誤');
@@ -601,6 +603,10 @@ route('POST', '/api/register', ({ body }) => {
   if (password.length < 6) fail(400, '密碼至少需要 6 個字元');
   const displayName = String(body.displayName || '').trim().slice(0, 30) || username;
   if (q('SELECT 1 FROM users WHERE username = ?').get(username)) fail(409, '此 ID 已被使用');
+  // 空間上限是每個帳號算的，所以也要擋大量註冊
+  const from = 'register:' + clientIp(req), made = tries.get(from);
+  if (made && made.until > now() && made.n >= MAX_REGISTER) fail(429, '這個網路註冊了太多帳號，請晚點再試');
+  countTry(from, 3600e3);
   const { salt, hash } = hashPw(password);
   const t = now();
   const role = q('SELECT 1 FROM users LIMIT 1').get() ? 'user' : 'admin'; // 第一位註冊者是管理員
@@ -614,9 +620,31 @@ route('POST', '/api/register', ({ body }) => {
   return issueSession(uid);
 }, { auth: false });
 
-route('POST', '/api/login', ({ body }) => {
-  const u = q('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
-  if (!u || !verifyPw(String(body.password || ''), u.salt, u.pw_hash)) fail(401, '帳號或密碼錯誤');
+// 登入次數限制：同一個網路對同一個帳號錯 8 次、或總共錯 40 次，就要等 15 分鐘。
+// 不會單看帳號就鎖，不然別人可以故意輸錯讓你登不進去。次數只放在記憶體，不寫進資料庫
+const tries = new Map(); // key → { n, until }
+const TRY_MS = 15 * 60e3;
+setInterval(() => { for (const [k, v] of tries) if (v.until < now()) tries.delete(k); }, 60e3).unref();
+// 從 Cloudflare Tunnel 進來時，連線位址都是 tunnel 自己，真正的來源在這個標頭
+const clientIp = (req) => String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '').slice(0, 64);
+function countTry(key, ms = TRY_MS) {
+  const v = tries.get(key);
+  if (v && v.until > now()) v.n++; else tries.set(key, { n: 1, until: now() + ms });
+}
+function limitTry(key, max) {
+  const v = tries.get(key);
+  if (v && v.until > now() && v.n >= max) fail(429, `錯誤次數太多，請 ${Math.ceil((v.until - now()) / 60e3)} 分鐘後再試`);
+}
+function checkLogin(req, body) {
+  const name = String(body.username || '').trim().slice(0, 50), ip = clientIp(req), one = `login:${ip}:${name.toLowerCase()}`;
+  limitTry(one, 8); limitTry('login:' + ip, 40);
+  const u = q('SELECT * FROM users WHERE username = ?').get(name);
+  if (!u || !verifyPw(String(body.password || ''), u.salt, u.pw_hash)) { countTry(one); countTry('login:' + ip); fail(401, '帳號或密碼錯誤'); }
+  tries.delete(one);
+  return u;
+}
+route('POST', '/api/login', ({ req, body }) => {
+  const u = checkLogin(req, body);
   if (u.banned) fail(403, '此帳號已被停權，如有疑問請聯絡管理員');
   return issueSession(u.id);
 }, { auth: false });
@@ -963,7 +991,7 @@ route('GET', '/api/chats/:id/messages', ({ user, params, query }) => {
 route('GET', '/api/chats/:id/media', ({ user, params }) => {
   const chatId = requireMember(user.id, params.id);
   const rows = q(`SELECT * FROM messages WHERE chat_id = ? AND deleted = 0
-                  AND type IN ('image', 'video', 'file', 'audio') ORDER BY id DESC LIMIT 300`).all(chatId);
+                  AND type IN ('image', 'video', 'file', 'audio') AND json_extract(attachment, '$.expired') IS NULL ORDER BY id DESC LIMIT 300`).all(chatId);
   return { messages: rows.map(formatMsg) };
 });
 
@@ -1045,11 +1073,12 @@ function albumEntries(chatId, body) {
   const out = [];
   for (const mid of (Array.isArray(body.messageIds) ? body.messageIds : []).slice(0, 100)) {
     const m = q("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND deleted = 0 AND type IN ('image', 'video')").get(Number(mid), chatId);
-    if (m && m.attachment) out.push({ type: m.type, att: JSON.parse(m.attachment), messageId: m.id });
+    const att = m?.attachment ? JSON.parse(m.attachment) : null;
+    if (att && !att.expired) out.push({ type: m.type, att, messageId: m.id });
   }
   for (const raw of (Array.isArray(body.attachments) ? body.attachments : []).slice(0, 100)) {
     const att = cleanAttachment(raw);
-    if (!att) continue;
+    if (!att || storage.isGone(att.url)) continue;
     const type = raw.type === 'video' || /^video\//.test(att.mime) ? 'video' : 'image';
     if (type === 'image' && att.mime && !/^image\//.test(att.mime)) continue;
     out.push({ type, att, messageId: null });
@@ -1319,12 +1348,14 @@ route('POST', '/api/reports', ({ user, body }) => {
 
 // ── 刪除檔案：只有在沒有其他地方引用時才真的刪
 function unlinkUploads(urls) {
+  const evidence = new Set(storage.evidenceUrls()); // 還沒處理完的檢舉要留著證據
   for (const url of new Set(urls)) {
-    if (!url || !UPLOAD_RE.test(url)) continue;
-    const used = q(`SELECT 1 FROM messages WHERE attachment LIKE ? AND deleted = 0
+    if (!url || !UPLOAD_RE.test(url) || evidence.has(url)) continue;
+    const used = q(`SELECT 1 FROM messages WHERE attachment IS NOT NULL AND json_extract(attachment, '$.url') = ? AND deleted = 0
                     UNION SELECT 1 FROM users WHERE avatar = ? UNION SELECT 1 FROM chats WHERE avatar = ?
-                    UNION SELECT 1 FROM stickers WHERE url = ? UNION SELECT 1 FROM album_items WHERE url = ? LIMIT 1`).get(`%"${url}"%`, url, url, url, url);
+                    UNION SELECT 1 FROM stickers WHERE url = ? UNION SELECT 1 FROM album_items WHERE url = ? LIMIT 1`).get(url, url, url, url, url);
     if (used) continue;
+    storage.removed(url);
     fs.rm(path.join(UPLOAD_DIR, path.basename(url)), { force: true }, () => {});
   }
 }
@@ -1338,13 +1369,18 @@ function kick(uid, code, reason) {
 // ── 刪除帳號（App Store / Google Play 必要功能）
 route('DELETE', '/api/me', ({ user, body }) => {
   if (!verifyPw(String(body.password || ''), user.salt, user.pw_hash)) fail(400, '密碼錯誤');
+  return deleteAccount(user);
+});
+// 刪除帳號網頁（/delete-account.html）：沒有安裝 App 也能刪除，Google Play 要求
+route('POST', '/api/delete-account', ({ req, body }) => deleteAccount(checkLogin(req, body)), { auth: false });
+function deleteAccount(user) {
   if (isAdmin(user) && q("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get().n === 1
       && q('SELECT COUNT(*) AS n FROM users').get().n > 1) fail(400, '你是唯一的管理員，請先在管理後台指派另一位管理員');
   const uid = user.id;
   const related = relatedUsers(uid);
   const chats = q('SELECT c.* FROM chat_members m JOIN chats c ON c.id = m.chat_id WHERE m.user_id = ?').all(uid);
   const files = [user.avatar, ...attachmentUrls(q('SELECT attachment FROM messages WHERE sender_id = ? AND attachment IS NOT NULL').all(uid)),
-    ...q('SELECT url FROM stickers WHERE user_id = ?').all(uid).map((r) => r.url)];
+    ...q('SELECT url FROM stickers WHERE user_id = ?').all(uid).map((r) => r.url), ...q('SELECT url FROM uploads WHERE user_id = ?').all(uid).map((r) => r.url)];
   db.exec('BEGIN');
   try {
     q('UPDATE chats SET pinned_message_id = NULL WHERE pinned_message_id IN (SELECT id FROM messages WHERE sender_id = ?)').run(uid);
@@ -1371,7 +1407,7 @@ route('DELETE', '/api/me', ({ user, body }) => {
   }
   for (const id of related) sendToUser(id, { type: 'user_deleted', userId: uid });
   return { ok: true };
-});
+}
 
 // ── 管理後台
 function adminUserOut(u) {
@@ -1838,9 +1874,10 @@ async function serveLinkImage(res, url) {
 route('POST', '/share-target', ({ req, res }) => { req.resume(); res.writeHead(303, { Location: '/' }); res.end(); }, { auth: false, raw: true });
 
 // ── 上傳
-route('POST', '/api/upload', ({ req }) => new Promise((resolve, reject) => {
+route('POST', '/api/upload', ({ req, user }) => new Promise((resolve, reject) => {
   const len = Number(req.headers['content-length'] || 0);
   if (len > MAX_UPLOAD) return reject(new HttpError(413, `檔案超過 ${MAX_UPLOAD / 1048576}MB 上限`));
+  try { storage.check(user.id, len); } catch (e) { req.resume(); return reject(e); } // 先把內容讀掉，對方才收得到錯誤訊息
   let name = 'file';
   try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch { /* keep default */ }
   name = name.replace(/[\\/\0\r\n]/g, '_').slice(0, 200) || 'file';
@@ -1858,6 +1895,7 @@ route('POST', '/api/upload', ({ req }) => new Promise((resolve, reject) => {
   out.on('error', (e) => abort(e));
   out.on('finish', () => {
     if (aborted) return;
+    try { storage.add(user.id, '/uploads/' + stored, size); } catch (e) { fs.unlink(fp, () => {}); return reject(e); }
     resolve({ url: '/uploads/' + stored, name, size, mime: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 100) });
   });
   req.pipe(out);
@@ -1893,8 +1931,7 @@ route('POST', '/api/upload/start', ({ user, body }) => {
   // App 中途被關掉會留下沒傳完的檔案：超過 3 分鐘沒動靜的先清掉，才不會卡住新的上傳
   for (const [k, u] of bigUploads) if (u.uid === user.id && !u.busy && Date.now() - u.at > 3 * 60e3) dropBigUpload(k);
   if ([...bigUploads.values()].filter((u) => u.uid === user.id).length >= 3) fail(429, '同時上傳的影片太多，請稍後再試');
-  const st = fs.statfsSync(UPLOAD_DIR);
-  if (st.bavail * st.bsize < size + 1024 ** 3) fail(507, '伺服器空間不足');
+  storage.check(user.id, size + [...bigUploads.values()].reduce((n, u) => n + (u.uid === user.id ? u.size : 0), 0));
   const id = crypto.randomBytes(16).toString('hex');
   const stored = crypto.randomBytes(16).toString('hex') + ext;
   const fp = path.join(UPLOAD_DIR, stored + '.part');
@@ -1935,13 +1972,18 @@ route('POST', '/api/upload/:id/finish', ({ user, params }) => {
   if (u.busy || u.got !== u.size) fail(409, '影片還沒傳完');
   fs.renameSync(u.fp, path.join(UPLOAD_DIR, u.stored));
   bigUploads.delete(params.id);
+  storage.add(user.id, '/uploads/' + u.stored, u.size);
   return { url: '/uploads/' + u.stored, name: u.name, size: u.size, mime: u.mime || 'video/mp4' };
 });
 route('DELETE', '/api/upload/:id', ({ user, params }) => { bigUploadOf(user, params.id); dropBigUpload(params.id); });
 
+// ───────────────────────── 每人空間、打包下載（storage.js） ─────────────────────────
+const storage = createStorage({ db, q, now, fail, route, UPLOAD_DIR, UPLOAD_RE, isMember, memberIds, requireMember,
+  sendToUser, broadcastChat, pushToUser, isEn, unreadTotal, getMsg, SERVER_NAME });
+
 // ───────────────────────── 活動（events.js） ─────────────────────────
 const events = createEvents({ db, q, now, fail, route, getUser, isMember, requireMember, memberIds, areFriends, blockedEither, chatSummary,
-  sendToUser, broadcastChat, pushChatToMembers, postMessage, getMsg, pushToUser, isEn, unreadTotal, unlinkUploads,
+  sendToUser, broadcastChat, pushChatToMembers, postMessage, getMsg, pushToUser, isEn, unreadTotal, unlinkUploads, storage,
   filterText, clip, UPLOAD_DIR, SERVER_NAME });
 
 // ───────────────────────── 靜態檔案 ─────────────────────────
@@ -2021,6 +2063,7 @@ const server = http.createServer(async (req, res) => {
       }
       fail(404, '找不到此 API');
     }
+    if (url.pathname.startsWith('/uploads/pack-')) return await storage.servePack(req, res, url.pathname);
     if (url.pathname.startsWith('/uploads/')) return serveUpload(req, res, url.pathname);
     if (url.pathname === '/link-image' && req.method === 'GET') return await serveLinkImage(res, url);
     return serveStatic(res, url.pathname);
@@ -2067,6 +2110,7 @@ const wsHandlers = {
     if (['image', 'video', 'audio', 'file'].includes(type)) {
       att = cleanAttachment(d.attachment);
       if (!att) return fail();
+      if (storage.isGone(att.url)) return fail('這個檔案已過期，不能再傳送');
     } else if (type === 'sticker' && d.attachment) {
       // 自製貼圖：只接受上傳區裡的圖片
       att = cleanAttachment(d.attachment);
@@ -2127,6 +2171,7 @@ const wsHandlers = {
     q('UPDATE messages SET deleted = 1, text = \'\', attachment = NULL WHERE id = ?').run(m.id);
     q('DELETE FROM reactions WHERE message_id = ?').run(m.id);
     clearMsgMarks(m.id); tagsChanged(m.chat_id);
+    if (m.attachment) unlinkUploads(attachmentUrls([m]));
     const c = q('SELECT pinned_message_id FROM chats WHERE id = ?').get(m.chat_id);
     broadcastChat(m.chat_id, { type: 'message_update', message: getMsg(m.id) });
     if (c.pinned_message_id === m.id) { q('UPDATE chats SET pinned_message_id = NULL WHERE id = ?').run(m.chat_id); pushChatToMembers(m.chat_id); }
