@@ -87,8 +87,8 @@ function renderRailCircles() {
       title: `${c.name}（${KINDS[c.kind]?.label}・${c.memberIds.length} 人）`,
       onclick: () => setCircleFilter(S.circle === c.id ? null : c.id),
       oncontextmenu: (e) => { e.preventDefault(); circleMenu(c, e.clientX, e.clientY); },
-    }, seal(c))),
-    h('button', { class: 'rail-circle add', title: '新增圈子', onclick: () => circleEditor() }, icon('plus')));
+    }, seal(c))));
+  railFade();
 }
 function setCircleFilter(id) {
   S.circle = id;

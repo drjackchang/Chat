@@ -103,12 +103,6 @@ const STYLES = [
   { id: 'paper', name: '紙本', css: '/theme-paper.css?v=29', bg: ['#f4efe4', '#171614'] },
 ];
 const styleOf = () => STYLES.find((s) => s.id === S.settings.style) || STYLES[0];
-function cycleStyle() {
-  const i = STYLES.indexOf(styleOf());
-  S.settings.style = STYLES[(i + 1) % STYLES.length].id; saveSettings();
-  toast('介面風格：' + styleOf().name);
-  if (S.view === 'settings') renderSide();
-}
 const AV_COLORS = ['#f2994a', '#eb5757', '#e0609a', '#9b6be0', '#5b7cf0', '#2d9cdb', '#1fb5a6', '#27ae60', '#c99a2e', '#6b7a8f'];
 
 // ── 狀態
@@ -393,7 +387,7 @@ function renderAuth() {
 
 // ── 主框架
 function renderShell() {
-  R.railMe = h('button', { class: 'me', title: '個人設定', onclick: () => setView('settings') });
+  R.railMe = h('button', { class: 'me', title: '個人選單', 'aria-haspopup': 'menu', onclick: railMenu });
   R.chatsBadge = h('span', { class: 'badge hidden' });
   R.peopleBadge = h('span', { class: 'badge hidden' });
   R.conn = h('div', { class: 'conn', title: '連線狀態' });
@@ -404,17 +398,15 @@ function renderShell() {
     tags: h('button', { class: 'rail-btn', title: '標籤', onclick: () => setView('tags') }, icon('hash'), h('em', {}, '標籤')),
     settings: h('button', { class: 'rail-btn', title: '設定', onclick: () => setView('settings') }, icon('settings'), h('em', {}, '設定')),
   };
-  R.themeBtn = h('button', { class: 'rail-btn theme-btn', title: '切換深色/淺色', onclick: () => {
-    S.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; saveSettings(); renderRail();
-    if (S.view === 'settings') renderSide();
-  } });
-  R.styleBtn = h('button', { class: 'rail-btn theme-btn style-btn', title: '切換介面風格（清爽／霓光／紙本）', onclick: cycleStyle }, icon('palette'), h('em', {}, '風格'));
-  R.railCircles = h('div', { class: 'rail-circles' });
+  // 圈子自己捲動，上下還有內容時邊緣淡出；「新增圈子」固定在下面，不會被捲走
+  R.railCircles = h('div', { class: 'rail-circles', onscroll: railFade });
+  R.railAdd = h('button', { class: 'rail-circle add', title: '新增圈子', onclick: () => circleEditor() }, icon('plus'));
+  new ResizeObserver(railFade).observe(R.railCircles);
   R.rail = h('nav', { class: 'rail' },
     h('div', { class: 'rail-logo', title: 'Lian' }, h('img', { src: '/icon-192.png', alt: '' })),
     R.railBtns.chats, R.railBtns.people, R.railBtns.albums, R.railBtns.tags,
-    h('div', { class: 'rail-sep' }), R.railCircles,
-    h('div', { class: 'spacer' }), R.conn, R.styleBtn, R.themeBtn, R.railBtns.settings, R.railMe);
+    h('div', { class: 'rail-sep' }), R.railCircles, R.railAdd,
+    h('div', { class: 'spacer' }), R.conn, R.railBtns.settings, R.railMe);
   R.side = h('aside', { class: 'side island' });
   R.main = h('main', { class: 'main island' });
   R.info = h('aside', { class: 'info island hidden' });
@@ -426,8 +418,26 @@ function renderShell() {
 function renderRail() {
   R.railMe.replaceChildren(avatar(S.me.avatar, S.me.displayName, S.me.id, 40, true));
   for (const [k, b] of Object.entries(R.railBtns)) b.classList.toggle('active', S.view === k);
-  const dark = document.documentElement.dataset.theme === 'dark';
-  R.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'), h('em', {}, dark ? '淺色' : '深色'));
+}
+function railFade() {
+  const el = R.railCircles;
+  el.classList.toggle('more-up', el.scrollTop > 2);
+  el.classList.toggle('more-down', el.scrollHeight - el.clientHeight - el.scrollTop > 2);
+}
+// 點頭像：深淺色、介面風格、個人設定。手機的分頁列直接進設定，裡面一樣可以調
+function railMenu() {
+  if (matchMedia('(max-width: 760px)').matches) return setView('settings');
+  const set = (k, v) => { S.settings[k] = v; saveSettings(); renderRail(); if (S.view === 'settings') renderSide(); };
+  const dark = document.documentElement.dataset.theme === 'dark', r = R.railMe.getBoundingClientRect();
+  const styles = STYLES.map((s) => {
+    const b = menuItem(s.name, 'palette', () => set('style', s.id));
+    if (s === styleOf()) b.append(h('span', { class: 'menu-on' }, icon('check')));
+    return b;
+  });
+  showMenu(r.right + 12, r.bottom, [
+    menuItem(dark ? '切換成淺色' : '切換成深色', dark ? 'sun' : 'moon', () => set('theme', dark ? 'light' : 'dark')),
+    h('div', { class: 'menu-label' }, '介面風格'), ...styles,
+    h('div', { class: 'menu-label' }, '帳號'), menuItem('個人設定', 'settings', () => setView('settings'))]);
 }
 function setView(v) {
   if (v === 'people' && S.active) { S.active = null; S.showInfo = false; R.shell.classList.remove('in-chat'); }

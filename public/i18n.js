@@ -425,7 +425,7 @@ const EN = {
   '請先閱讀並同意服務條款與隱私權政策': 'Please read and accept the Terms of Service and Privacy Policy first',
   '你的資料，存在你自己的伺服器上。': 'Your data lives on your own server.',
   // 側欄
-  '個人設定': 'Profile', '連線狀態': 'Connection', '聊天': 'Chats', '人脈': 'People', '設定': 'Settings',
+  '個人設定': 'Profile', '個人選單': 'Your menu', '切換成深色': 'Switch to dark', '切換成淺色': 'Switch to light', '連線狀態': 'Connection', '聊天': 'Chats', '人脈': 'People', '設定': 'Settings',
   '切換深色/淺色': 'Toggle dark/light', '切換介面風格（清爽／霓光／紙本）': 'Switch style (Clean / Neon / Paper)', '風格': 'Style',
   '淺色': 'Light', '深色': 'Dark',
   // 首頁

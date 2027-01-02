@@ -586,3 +586,32 @@ html[data-theme="dark"] .late { color: #ff8a8f; }
 .st-check span { flex: 1; }
 .st-sum { font-weight: 600; margin: 14px 0 0; }
 .file-card.gone { opacity: .62; cursor: default; }
+
+/* ───── 電腦版側邊欄：上面分頁、中間圈子（空間都給它，放不下就捲動）、下面設定和頭像 ───── */
+.menu-label { padding: 8px 12px 3px; font-size: .78em; font-weight: 600; color: var(--muted); }
+.menu-on { margin-left: auto; color: var(--accent); display: inline-flex; }
+@media (min-width: 761px) {
+  .rail > * { flex: none; }
+  .rail .spacer { flex: 1 1 0; }
+  .rail-circles { flex: 0 1 auto; min-height: 52px; max-height: none; width: 100%; align-items: center; padding: 5px 0; overscroll-behavior: contain; --up: 0px; --down: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--up), #000 calc(100% - var(--down)), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--up), #000 calc(100% - var(--down)), transparent); }
+  .rail-circles:empty { display: none; }
+  .rail-circles.more-up { --up: 26px; }
+  .rail-circles.more-down { --down: 26px; }
+  .rail-circles .rail-circle, .rail > .rail-circle.add { width: 40px; height: 40px; }
+  /* 連線正常時不用佔位置，斷線才出現紅點 */
+  .rail .conn.ok { display: none; }
+}
+@media (min-width: 761px) and (max-height: 700px) {
+  .rail { padding-top: 10px; padding-bottom: 10px; gap: 4px; }
+  .rail-logo { display: none; }
+  .rail-btn { height: 46px; }
+  .rail-sep { margin: 4px 0; }
+  .rail .me { margin-top: 2px; }
+}
+@media (min-width: 761px) and (max-height: 480px) {
+  .rail-btn { height: 36px; }
+  .rail-btn em { display: none; }
+}
+@media (max-width: 760px) { .rail > .rail-circle.add { display: none; } }
