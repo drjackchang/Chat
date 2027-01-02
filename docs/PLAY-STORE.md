@@ -4,19 +4,13 @@
 
 ## 1. 建立上傳金鑰（只做一次）
 
-在 `mobile/android` 開 PowerShell 執行，密碼自己設定：
+在專案資料夾執行，照畫面設定密碼：
 
 ```powershell
-& "C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot\bin\keytool.exe" -genkeypair -keystore lian-upload.jks -alias lian -keyalg RSA -keysize 2048 -validity 10000
+powershell -ExecutionPolicy Bypass -File .\scripts\new-upload-key.ps1
 ```
 
-然後在同一個資料夾建立 `keystore.properties`：
-
-```
-storeFile=../lian-upload.jks
-storePassword=你的密碼
-keyAlias=lian
-```
+它會在 `mobile/android` 建立 `lian-upload.jks` 和 `keystore.properties`。
 
 `.jks` 和 `keystore.properties` 都不會進 git。**兩個檔案都要另外備份。** 弄丟上傳金鑰要向 Google 申請重設。
 
@@ -34,7 +28,7 @@ Play 版和直接傳 APK 的版本簽章不同。已經裝 APK 的人要先移�
 
 | 項目 | 填法 |
 |---|---|
-| 隱私權政策 | `https://你的網域/privacy.html` |
+| 隱私權政策 | `https://你的網域/privacy-en.html` |
 | 刪除帳號網址（資料安全表單） | `https://你的網域/delete-account.html` |
 | 廣告 | 沒有 |
 | 登入詳細資料 | 提供審查用帳號的 ID 和密碼。先放幾則對話、一位好友，讓審查員看得到功能 |
@@ -49,10 +43,14 @@ Play 版和直接傳 APK 的版本簽章不同。已經裝 APK 的人要先移�
 | 資料 | 蒐集 | 必要或選用 |
 |---|---|---|
 | 名稱、使用者 ID | 是 | 必要 |
+| 其他個人資訊（狀態訊息） | 是 | 選用 |
+| 聯絡人（好友、圈子、備註） | 是 | 選用 |
+| 應用程式互動（上線時間） | 是 | 必要 |
+| 其他使用者原創內容（活動等） | 是 | 選用 |
 | 訊息（App 內訊息） | 是 | 必要 |
 | 照片、影片、語音、檔案 | 是 | 選用 |
-| 精確位置 | 是，只有按「分享位置」時 | 選用 |
-| 裝置 ID（推播代碼） | 是 | 選用 |
+| 大概位置、精確位置 | 是，只有按「分享位置」時 | 選用 |
+| 裝置 ID（推播代碼） | 是 | 必要 |
 
 表單的「分享」不包含替你處理資料的服務商，推播（Google、Apple）和通話轉接（Cloudflare）屬於這一類。送出前請對照表單當時的說明。
 
